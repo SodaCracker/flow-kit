@@ -12,6 +12,7 @@ Pragmatic behavior-focused TDD in **two test runs** (batch red → batch green) 
 Escalate to upstream slice-by-slice `tdd` (and `implement-spec` if multi-ticket) when touching:
 - Money/accounting, auth/permissions, complex state machines, or concurrency/idempotency.
 - Any path listed under `High-Risk Paths` in `.agents/flow-project.md`.
+- **Upstream Resolution**: Read `../../.vendor/mattpocock-skills/skills/{engineering,productivity,misc}/<skill>/SKILL.md` (fallback: `~/.flow-kit/vendor/mattpocock-skills/skills/*/<skill>/SKILL.md` or installed client skill path).
 
 ## Rules
 

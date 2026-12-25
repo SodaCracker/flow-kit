@@ -19,6 +19,7 @@ Fast, evidence-first debugging in a single context without heavy reproduction ha
      - Static + 1-probe evidence still leaves **≥ 3 competing hypotheses**.
      - The bug is **flaky, timing-dependent, or a race condition**.
      - **Your first fix attempt fails verification** (never guess patch #2 blindly).
+   - **Upstream Resolution**: Read `../../.vendor/mattpocock-skills/skills/engineering/diagnosing-bugs/SKILL.md` (fallback: `~/.flow-kit/vendor/mattpocock-skills/skills/*/diagnosing-bugs/SKILL.md` or installed client skill path).
 
 3. **Fix and verify in one pass**
    - Apply the minimal fix at the fault source, add a regression assertion at the nearest clean public seam, run verification once to confirm green, and remove all `[DEBUG-...]` lines.

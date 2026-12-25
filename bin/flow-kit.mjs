@@ -65,23 +65,53 @@ export const UPSTREAM_PROFILES = {
   ],
 };
 
+const EXTRA_UPSTREAM_SKILLS = [
+  "chief-of-staff",
+  "claude-handoff",
+  "git-guardrails-claude-code",
+  "loop-me",
+  "migrate-to-shoehorn",
+  "pr",
+  "resolving-merge-conflicts",
+  "scaffold-exercises",
+  "setup-matt-pocock-skills",
+  "setup-pre-commit",
+  "setup-ts-deep-modules",
+  "software-factory",
+  "triage",
+  "writing-beats",
+  "writing-fragments",
+  "writing-shape",
+];
+
+export const KNOWN_UPSTREAM_SKILLS = [...new Set([...UPSTREAM_PROFILES.full, ...EXTRA_UPSTREAM_SKILLS])];
+
 const FENCE_START = "<!-- flow-kit:start -->";
 const FENCE_END = "<!-- flow-kit:end -->";
 const MANAGED_MARKER = ".flow-kit-managed.json";
+const DEFAULT_UPSTREAM_GIT_URL = "https://github.com/mattpocock/skills.git";
 
 export function resolveEnvironment({
   homeDir = os.homedir(),
   workspaceDir = null,
   repoDir = DEFAULT_REPO_DIR,
+  vendorDir = null,
+  upstreamGitUrl = null,
 } = {}) {
   const absHome = path.resolve(homeDir);
   const absRepo = path.resolve(repoDir);
   const absWorkspace = workspaceDir ? path.resolve(workspaceDir) : null;
+  const absVendor = vendorDir
+    ? path.resolve(vendorDir)
+    : path.join(absRepo, ".vendor", "mattpocock-skills");
 
   return {
     homeDir: absHome,
     repoDir: absRepo,
     workspaceDir: absWorkspace,
+    repoVendorDir: absVendor,
+    homeVendorDir: path.join(absHome, ".flow-kit", "vendor", "mattpocock-skills"),
+    upstreamGitUrl: upstreamGitUrl || DEFAULT_UPSTREAM_GIT_URL,
     backupRoot: path.join(absHome, ".flow-kit", "backups"),
     universalSkillsDir: path.join(absHome, ".agents", "skills"),
     universalLockFile: path.join(absHome, ".agents", ".skill-lock.json"),
@@ -307,6 +337,45 @@ function isManagedFromRepo(entry, expectedTargetDir, repoDir) {
   return false;
 }
 
+function findVendorSkills(vendorDir) {
+  const found = [];
+  if (!vendorDir) return found;
+  const skillsRoot = path.join(vendorDir, "skills");
+  if (!fs.existsSync(skillsRoot)) return found;
+  for (const entry of fs.readdirSync(skillsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "deprecated") continue;
+    const p = path.join(skillsRoot, entry.name);
+    if (fs.existsSync(path.join(p, "SKILL.md"))) {
+      found.push({ name: entry.name, path: p });
+      continue;
+    }
+    // Category folder (e.g. engineering, productivity, misc, in-progress)
+    for (const sub of fs.readdirSync(p, { withFileTypes: true })) {
+      if (!sub.isDirectory() || sub.name.startsWith(".")) continue;
+      const sp = path.join(p, sub.name);
+      if (fs.existsSync(path.join(sp, "SKILL.md"))) {
+        found.push({ name: sub.name, path: sp });
+      }
+    }
+  }
+  return found;
+}
+
+function hasValidVendor(dir) {
+  return Boolean(dir && findVendorSkills(dir).some((s) => s.name === "tdd"));
+}
+
+export function getUpstreamSkillSet(env) {
+  const flowKitSet = new Set(FLOW_KIT_SKILLS);
+  const set = new Set(KNOWN_UPSTREAM_SKILLS);
+  for (const vDir of [env.repoVendorDir, env.homeVendorDir]) {
+    for (const entry of findVendorSkills(vDir)) {
+      if (!flowKitSet.has(entry.name)) set.add(entry.name);
+    }
+  }
+  return set;
+}
+
 export function runDoctor(env, opts = {}) {
   const targetAgents = resolveTargetAgents(env, opts.agents || "auto");
   const universalSkills = listSkillEntries(env.universalSkillsDir);
@@ -315,11 +384,21 @@ export function runDoctor(env, opts = {}) {
     ? listSkillEntries(path.join(env.workspaceDir, ".agents", "skills"))
     : [];
 
+  const vendorReady = hasValidVendor(env.repoVendorDir) || hasValidVendor(env.homeVendorDir);
+  const activeVendorDir = hasValidVendor(env.repoVendorDir) ? env.repoVendorDir : env.homeVendorDir;
+  const vendorSkillsCount = vendorReady ? findVendorSkills(activeVendorDir).length : 0;
+
   const report = {
     repoDir: env.repoDir,
     homeDir: env.homeDir,
     workspaceDir: env.workspaceDir,
     projectConfig: projectConfig ? projectConfig.filePath : null,
+    vendor: {
+      ready: vendorReady,
+      path: env.repoVendorDir,
+      homeLink: env.homeVendorDir,
+      skillsCount: vendorSkillsCount,
+    },
     clients: {},
     universalSkillsCount: universalSkills.length,
     workspaceSkills: workspaceSkills.map((s) => s.name),
@@ -327,12 +406,14 @@ export function runDoctor(env, opts = {}) {
       collisions: 0,
       duplicateShadows: 0,
       brokenLinks: 0,
+      redundantLooseUpstream: 0,
       workspaceOverrides: 0,
     },
   };
 
-  const upstreamAllSet = new Set(UPSTREAM_PROFILES.full);
+  const upstreamAllSet = getUpstreamSkillSet(env);
   const upstreamDevSet = new Set(UPSTREAM_PROFILES.dev);
+  const upstreamFullSet = new Set(UPSTREAM_PROFILES.full);
   const flowKitSet = new Set(FLOW_KIT_SKILLS);
 
   for (const clientId of Object.keys(env.clients)) {
@@ -436,9 +517,17 @@ export function runDoctor(env, opts = {}) {
     const mpPluginHits = pluginSkills.filter(
       (p) => p.pluginName === "mattpocock-skills" || p.pluginDir.includes("mattpocock-skills")
     );
-    const mpLooseHits = looseSkills.filter((s) => !s.broken && upstreamAllSet.has(s.name));
+    const mpLooseHits = looseSkills.filter((s) => !s.broken && !flowKitSet.has(s.name) && upstreamAllSet.has(s.name));
     let upstreamCoverage = "MISSING";
-    if (mpPluginHits.length > 0 && mpLooseHits.length > 0) {
+    if (vendorReady) {
+      if (mpLooseHits.length > 0) {
+        upstreamCoverage = "VENDOR_AND_REDUNDANT_LOOSE";
+      } else if (mpPluginHits.length > 0) {
+        upstreamCoverage = "VENDOR_AND_NATIVE_PLUGIN";
+      } else {
+        upstreamCoverage = "VENDOR_TIER2_READY";
+      }
+    } else if (mpPluginHits.length > 0 && mpLooseHits.length > 0) {
       upstreamCoverage = "DUPLICATED_PLUGIN_AND_LOOSE";
     } else if (mpPluginHits.length > 0) {
       upstreamCoverage = "NATIVE_PLUGIN";
@@ -447,13 +536,15 @@ export function runDoctor(env, opts = {}) {
     }
 
     const devCount = new Set([
+      ...(vendorReady ? UPSTREAM_PROFILES.dev : []),
       ...mpPluginHits.map((p) => p.skillName).filter((n) => upstreamDevSet.has(n)),
       ...mpLooseHits.map((s) => s.name).filter((n) => upstreamDevSet.has(n)),
     ]).size;
 
     const fullCount = new Set([
-      ...mpPluginHits.map((p) => p.skillName).filter((n) => upstreamAllSet.has(n)),
-      ...mpLooseHits.map((s) => s.name).filter((n) => upstreamAllSet.has(n)),
+      ...(vendorReady ? UPSTREAM_PROFILES.full : []),
+      ...mpPluginHits.map((p) => p.skillName).filter((n) => upstreamFullSet.has(n)),
+      ...mpLooseHits.map((s) => s.name).filter((n) => upstreamFullSet.has(n)),
     ]).size;
 
     // Workspace overrides
@@ -472,6 +563,9 @@ export function runDoctor(env, opts = {}) {
     report.summary.collisions += flowKitCollisions.length;
     report.summary.duplicateShadows += duplicateShadows.length;
     report.summary.brokenLinks += brokenLinks.length;
+    if (detected) {
+      report.summary.redundantLooseUpstream += mpLooseHits.length;
+    }
     report.summary.workspaceOverrides = Math.max(report.summary.workspaceOverrides, wsOverrides.length);
 
     report.clients[clientId] = {
@@ -488,6 +582,7 @@ export function runDoctor(env, opts = {}) {
       upstreamCoverage,
       upstreamPluginSkillsCount: mpPluginHits.length,
       upstreamLooseSkillsCount: mpLooseHits.length,
+      redundantLooseUpstream: mpLooseHits.map((s) => s.name),
       upstreamDevCoverage: `${devCount}/${UPSTREAM_PROFILES.dev.length}`,
       upstreamFullCoverage: `${fullCount}/${UPSTREAM_PROFILES.full.length}`,
       looseSkillsTotal: looseSkills.length,
@@ -840,11 +935,234 @@ export function runInstall(env, opts = {}) {
     }
   }
 
+  if (opts.archiveLooseUpstream && opts.purgeLooseUpstream) {
+    throw new Error("Cannot pass both --archive-loose-upstream and --purge-loose-upstream");
+  }
+
+  let vendorResult = null;
+  if (!opts.noVendor) {
+    vendorResult = ensureUpstreamVendor(env, {
+      dryRun,
+      offline: Boolean(opts.offline),
+      update: Boolean(opts.updateVendor),
+      gitUrl: opts.upstreamGitUrl || env.upstreamGitUrl,
+    });
+  }
+
+  let cleanOldResult = null;
+  if (opts.archiveLooseUpstream || opts.purgeLooseUpstream) {
+    cleanOldResult = runCleanOld(env, {
+      mode: opts.purgeLooseUpstream ? "purge" : "archive",
+      agents: opts.agents || "auto",
+      purgeBackups: Boolean(opts.purgeBackups),
+      force: Boolean(opts.force),
+      dryRun,
+    });
+  }
+
   return {
     dryRun,
     batchId: fs.existsSync(batchDir) ? batchId : null,
     backupDir: fs.existsSync(batchDir) ? batchDir : null,
+    vendor: vendorResult,
+    cleanOld: cleanOldResult,
     actions,
+  };
+}
+
+export function ensureUpstreamVendor(env, opts = {}) {
+  const dryRun = Boolean(opts.dryRun);
+  const offline = Boolean(opts.offline);
+  const update = Boolean(opts.update);
+  const gitUrl = opts.gitUrl || env.upstreamGitUrl || DEFAULT_UPSTREAM_GIT_URL;
+  const vendorDir = env.repoVendorDir;
+  const homeVendorDir = env.homeVendorDir;
+
+  function ensureHomeVendorLink() {
+    if (dryRun || !homeVendorDir || !hasValidVendor(vendorDir)) return;
+    const st = safeLstat(homeVendorDir);
+    if (st) {
+      const broken = st.isSymbolicLink() && !fs.existsSync(homeVendorDir);
+      const real = !broken ? safeRealpath(homeVendorDir) : null;
+      if (real && normalizePathForCompare(real) === normalizePathForCompare(vendorDir)) {
+        return;
+      }
+      if (broken || st.isSymbolicLink() || readManagedMarker(homeVendorDir)) {
+        removeLinkOrManagedDir(homeVendorDir);
+      } else {
+        return; // Don't clobber an unmanaged directory at ~/.flow-kit/vendor/mattpocock-skills
+      }
+    }
+    createDirLinkOrCopy(vendorDir, homeVendorDir, "link", { repoDir: env.repoDir });
+  }
+
+  const countSkills = () =>
+    hasValidVendor(vendorDir) ? findVendorSkills(vendorDir).length : 0;
+
+  if (offline) {
+    if (hasValidVendor(vendorDir)) {
+      ensureHomeVendorLink();
+      return { status: "READY_OFFLINE", vendorDir, skillsCount: countSkills() };
+    }
+    return {
+      status: "SKIPPED_OFFLINE",
+      vendorDir,
+      skillsCount: 0,
+      warning: "Offline mode: skipped cloning mattpocock/skills into .vendor",
+    };
+  }
+
+  if (hasValidVendor(vendorDir)) {
+    if (!update) {
+      ensureHomeVendorLink();
+      return { status: "ALREADY_PRESENT", vendorDir, skillsCount: countSkills() };
+    }
+    if (dryRun) {
+      return { status: "DRY_RUN_PULL", vendorDir, skillsCount: countSkills() };
+    }
+    const res = spawnSync("git", ["-C", vendorDir, "pull", "--ff-only"], {
+      encoding: "utf8",
+      timeout: 30000,
+    });
+    if (res.status !== 0 || res.error) {
+      ensureHomeVendorLink();
+      return {
+        status: "WARN_UPDATE_FAILED",
+        vendorDir,
+        skillsCount: countSkills(),
+        warning: (res.stderr || res.error?.message || "git pull failed").trim(),
+      };
+    }
+    ensureHomeVendorLink();
+    return { status: "UPDATED", vendorDir, skillsCount: countSkills() };
+  }
+
+  if (dryRun) {
+    return { status: "DRY_RUN_CLONE", gitUrl, vendorDir, skillsCount: 0 };
+  }
+
+  // Remove partial broken vendor dir if any before cloning
+  if (fs.existsSync(vendorDir)) {
+    fs.rmSync(vendorDir, { recursive: true, force: true });
+  }
+  fs.mkdirSync(path.dirname(vendorDir), { recursive: true });
+
+  const res = spawnSync("git", ["clone", "--depth", "1", gitUrl, vendorDir], {
+    encoding: "utf8",
+    timeout: 45000,
+  });
+  if (res.status !== 0 || res.error || !hasValidVendor(vendorDir)) {
+    if (fs.existsSync(vendorDir) && !hasValidVendor(vendorDir)) {
+      fs.rmSync(vendorDir, { recursive: true, force: true });
+    }
+    return {
+      status: "WARN_CLONE_FAILED",
+      vendorDir,
+      skillsCount: 0,
+      warning: (res.stderr || res.error?.message || "git clone failed").trim(),
+    };
+  }
+
+  ensureHomeVendorLink();
+  return { status: "CLONED", vendorDir, skillsCount: countSkills() };
+}
+
+export function runCleanOld(env, opts = {}) {
+  const mode = opts.mode || "archive";
+  if (mode !== "archive" && mode !== "purge") {
+    throw new Error(`Invalid clean-old mode "${mode}". Use "archive" or "purge".`);
+  }
+  const dryRun = Boolean(opts.dryRun);
+  const purgeBackups = Boolean(opts.purgeBackups);
+  const includeUniversal = opts.includeUniversal !== false;
+  const force = Boolean(opts.force);
+
+  const vendorReady = hasValidVendor(env.repoVendorDir) || hasValidVendor(env.homeVendorDir);
+  if (mode === "purge" && !vendorReady && !force) {
+    throw new Error(
+      "Refusing to purge old loose upstream skills because .vendor/mattpocock-skills is not ready. Run 'flow-kit install' online first, or pass --force."
+    );
+  }
+
+  const targetAgents = resolveTargetAgents(env, opts.agents || "auto");
+  const upstreamSet = getUpstreamSkillSet(env);
+  const flowKitSet = new Set(FLOW_KIT_SKILLS);
+  const batchId = timestampSlug();
+  const batchDir = path.join(env.backupRoot, batchId);
+
+  const scanTargets = targetAgents.map((id) => ({
+    clientId: id,
+    skillsDir: env.clients[id].skillsDir,
+  }));
+  if (includeUniversal && fs.existsSync(env.universalSkillsDir)) {
+    scanTargets.push({ clientId: "universal", skillsDir: env.universalSkillsDir });
+  }
+
+  const actions = [];
+  let removedCount = 0;
+
+  for (const { clientId, skillsDir } of scanTargets) {
+    for (const entry of listSkillEntries(skillsDir)) {
+      if (flowKitSet.has(entry.name) || !upstreamSet.has(entry.name)) continue;
+      removedCount += 1;
+      if (mode === "archive") {
+        if (dryRun) {
+          actions.push({ client: clientId, skill: entry.name, action: "ARCHIVE_OLD_UPSTREAM", path: entry.path });
+        } else {
+          const res = archiveCollision(entry.path, path.join(batchDir, `${clientId}-upstream`), {
+            batchDir,
+            client: clientId,
+            kind: "old-upstream",
+            name: entry.name,
+          });
+          actions.push({ client: clientId, skill: entry.name, action: "ARCHIVE_OLD_UPSTREAM", ...res });
+        }
+      } else {
+        if (dryRun) {
+          actions.push({ client: clientId, skill: entry.name, action: "PURGE_OLD_UPSTREAM", path: entry.path });
+        } else {
+          const st = safeLstat(entry.path);
+          if (st?.isSymbolicLink()) {
+            removeLinkOrManagedDir(entry.path);
+          } else {
+            fs.rmSync(entry.path, { recursive: true, force: true });
+          }
+          actions.push({ client: clientId, skill: entry.name, action: "PURGE_OLD_UPSTREAM", path: entry.path });
+        }
+      }
+    }
+  }
+
+  if (purgeBackups && fs.existsSync(env.backupRoot)) {
+    if (dryRun) {
+      actions.push({ action: "PURGE_BACKUPS", path: env.backupRoot });
+    } else {
+      fs.rmSync(env.backupRoot, { recursive: true, force: true });
+      actions.push({ action: "PURGE_BACKUPS", path: env.backupRoot });
+    }
+  }
+
+  return {
+    dryRun,
+    mode,
+    removedCount,
+    backupDir: mode === "archive" && fs.existsSync(batchDir) ? batchDir : null,
+    actions,
+  };
+}
+
+export function runUpdate(env, opts = {}) {
+  const vendor = ensureUpstreamVendor(env, {
+    dryRun: Boolean(opts.dryRun),
+    offline: Boolean(opts.offline),
+    update: true,
+    gitUrl: opts.upstreamGitUrl || env.upstreamGitUrl,
+  });
+  const install = runInstall(env, { ...opts, noVendor: true });
+  return {
+    dryRun: Boolean(opts.dryRun),
+    vendor,
+    install,
   };
 }
 
@@ -1074,6 +1392,13 @@ function parseCliArgs(argv) {
     cleanPluginShadows: false,
     withAgentsBlock: false,
     force: false,
+    offline: false,
+    noVendor: false,
+    updateVendor: false,
+    archiveLooseUpstream: false,
+    purgeLooseUpstream: false,
+    cleanMode: null,
+    purgeBackups: false,
     profile: "dev",
     exclude: null,
     backupId: null,
@@ -1128,6 +1453,30 @@ function parseCliArgs(argv) {
       case "--force":
         opts.force = true;
         break;
+      case "--offline":
+        opts.offline = true;
+        break;
+      case "--no-vendor":
+        opts.noVendor = true;
+        break;
+      case "--update-vendor":
+        opts.updateVendor = true;
+        break;
+      case "--archive-loose-upstream":
+        opts.archiveLooseUpstream = true;
+        break;
+      case "--purge-loose-upstream":
+        opts.purgeLooseUpstream = true;
+        break;
+      case "--archive":
+        opts.cleanMode = "archive";
+        break;
+      case "--purge":
+        opts.cleanMode = "purge";
+        break;
+      case "--purge-backups":
+        opts.purgeBackups = true;
+        break;
       default:
         throw new Error(`Unknown flag: ${a}`);
     }
@@ -1140,7 +1489,9 @@ function printHelp() {
 
 Usage:
   flow-kit doctor [--workspace <dir>] [--agents auto|antigravity,codex,claude-code] [--json]
-  flow-kit install [--agents auto|...] [--mode link|copy] [--antigravity-mode auto|link|copy] [--with-global-rules] [--prune-broken-links] [--dry-run]
+  flow-kit install [--agents auto|...] [--mode link|copy] [--offline] [--no-vendor] [--archive-loose-upstream|--purge-loose-upstream] [--purge-backups] [--with-global-rules] [--dry-run]
+  flow-kit update [--agents auto|...] [--offline] [--dry-run]
+  flow-kit clean-old [--archive|--purge] [--purge-backups] [--agents auto|...] [--force] [--dry-run]
   flow-kit uninstall [--agents auto|...] [--restore-backups] [--backup-id <id>] [--dry-run]
   flow-kit sync-upstream [--profile lite|dev|full] [--agents auto|...] [--exclude <csv>] [--workspace <dir>] [--clean-plugin-shadows] [--dry-run]
   flow-kit init-project [--workspace <dir>] [--with-agents-block] [--force] [--dry-run]
@@ -1154,6 +1505,9 @@ function printDoctorReport(report) {
   if (report.workspaceDir) {
     console.log(`  Workspace: ${report.workspaceDir} ${report.projectConfig ? "(flow-project.md found)" : "(no flow-project.md)"}`);
   }
+  console.log(
+    `  Vendor:    ${report.vendor.ready ? `READY (${report.vendor.skillsCount} skills)` : "NOT_READY"} -> ${report.vendor.path}`
+  );
   console.log(`  Universal ~/.agents/skills: ${report.universalSkillsCount} entries`);
   console.log("");
 
@@ -1161,6 +1515,9 @@ function printDoctorReport(report) {
     const tag = c.detected ? "detected" : "not-found";
     console.log(`[${c.label}] (${tag}) flow-kit: ${c.flowKitStatus}${c.flowKitMode ? ` (${c.flowKitMode})` : ""}`);
     console.log(`  Upstream mattpocock/skills: ${c.upstreamCoverage} (dev ${c.upstreamDevCoverage}, full ${c.upstreamFullCoverage})`);
+    if (c.redundantLooseUpstream.length > 0) {
+      console.log(`  Redundant old loose upstream (${c.redundantLooseUpstream.length}): ${c.redundantLooseUpstream.join(", ")}`);
+    }
     if (c.flowKitCollisions.length > 0) {
       console.log(`  Collisions (${c.flowKitCollisions.length}): ${c.flowKitCollisions.map((x) => `${x.name}[${x.reason}]`).join(", ")}`);
     }
@@ -1176,8 +1533,12 @@ function printDoctorReport(report) {
   }
   console.log("");
   console.log(
-    `Summary: collisions=${report.summary.collisions}, duplicateShadows=${report.summary.duplicateShadows}, brokenLinks=${report.summary.brokenLinks}, workspaceOverrides=${report.summary.workspaceOverrides}`
+    `Summary: collisions=${report.summary.collisions}, duplicateShadows=${report.summary.duplicateShadows}, brokenLinks=${report.summary.brokenLinks}, redundantLooseUpstream=${report.summary.redundantLooseUpstream}, workspaceOverrides=${report.summary.workspaceOverrides}`
   );
+  if (report.summary.redundantLooseUpstream > 0) {
+    console.log("Tip: Archive old loose upstream skills -> node bin/flow-kit.mjs clean-old --archive");
+    console.log("     Purge old loose upstream directly -> node bin/flow-kit.mjs clean-old --purge");
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
@@ -1200,6 +1561,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
         break;
       case "install":
         result = runInstall(env, opts);
+        console.log(JSON.stringify(result, null, 2));
+        break;
+      case "update":
+        result = runUpdate(env, opts);
+        console.log(JSON.stringify(result, null, 2));
+        break;
+      case "clean-old":
+        result = runCleanOld(env, {
+          mode: opts.cleanMode || "archive",
+          agents: opts.agents,
+          purgeBackups: opts.purgeBackups,
+          force: opts.force,
+          dryRun: opts.dryRun,
+        });
         console.log(JSON.stringify(result, null, 2));
         break;
       case "uninstall":

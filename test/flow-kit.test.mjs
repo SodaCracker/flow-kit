@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   FLOW_KIT_SKILLS,
   resolveEnvironment,
   runDoctor,
   runInstall,
+  runUpdate,
+  runCleanOld,
   runUninstall,
   runSyncUpstream,
   removeLinkOrManagedDir,
@@ -117,7 +120,12 @@ describe("flow-kit manifests, skills, and CLI", () => {
     fs.symlinkSync(missingTarget, brokenLink, process.platform === "win32" ? "junction" : "dir");
     fs.rmSync(missingTarget, { recursive: true, force: true });
 
-    const env = resolveEnvironment({ homeDir: tmpHome, workspaceDir: tmpWorkspace, repoDir: REPO_DIR });
+    const env = resolveEnvironment({
+      homeDir: tmpHome,
+      workspaceDir: tmpWorkspace,
+      repoDir: REPO_DIR,
+      vendorDir: path.join(tmpHome, "isolated-vendor"),
+    });
     const before = runDoctor(env);
 
     assert.equal(before.clients.antigravity.flowKitCollisions.length, 2);
@@ -125,7 +133,7 @@ describe("flow-kit manifests, skills, and CLI", () => {
     assert.equal(before.clients.codex.flowKitCollisions.length, 1);
     assert.equal(before.clients["claude-code"].brokenLinks.length, 1);
 
-    const installRes = runInstall(env, { agents: "antigravity,codex,claude-code" });
+    const installRes = runInstall(env, { agents: "antigravity,codex,claude-code", noVendor: true });
     assert.ok(installRes.backupDir, "Expected backup directory for archived collisions");
     assert.ok(fs.existsSync(path.join(installRes.backupDir, "backup-manifest.json")));
 
@@ -169,8 +177,12 @@ describe("flow-kit manifests, skills, and CLI", () => {
     const original = "# Personal Rules\r\n- Rule 1\r\n- Rule 2\r\n";
     fs.writeFileSync(agentsMd, original, "utf8");
 
-    const env = resolveEnvironment({ homeDir: tmpHome, repoDir: REPO_DIR });
-    runInstall(env, { agents: "codex", withGlobalRules: true });
+    const env = resolveEnvironment({
+      homeDir: tmpHome,
+      repoDir: REPO_DIR,
+      vendorDir: path.join(tmpHome, "isolated-vendor"),
+    });
+    runInstall(env, { agents: "codex", withGlobalRules: true, noVendor: true });
     const withBlock = fs.readFileSync(agentsMd, "utf8");
     assert.ok(withBlock.includes("<!-- flow-kit:start -->"));
     assert.ok(withBlock.includes("\r\n"));
@@ -188,8 +200,12 @@ describe("flow-kit manifests, skills, and CLI", () => {
     const agSkills = path.join(tmpHome, ".gemini", "config", "skills");
     makeSkillDir(agSkills, "tdd-lite", "original loose tdd-lite");
 
-    const env = resolveEnvironment({ homeDir: tmpHome, repoDir: REPO_DIR });
-    runInstall(env, { agents: "antigravity" });
+    const env = resolveEnvironment({
+      homeDir: tmpHome,
+      repoDir: REPO_DIR,
+      vendorDir: path.join(tmpHome, "isolated-vendor"),
+    });
+    runInstall(env, { agents: "antigravity", noVendor: true });
     assert.equal(fs.existsSync(path.join(agSkills, "tdd-lite")), false);
 
     runUninstall(env, { agents: "antigravity", restoreBackups: true });
@@ -218,7 +234,12 @@ describe("flow-kit manifests, skills, and CLI", () => {
       "utf8"
     );
 
-    const env = resolveEnvironment({ homeDir: tmpHome, workspaceDir: tmpWorkspace, repoDir: REPO_DIR });
+    const env = resolveEnvironment({
+      homeDir: tmpHome,
+      workspaceDir: tmpWorkspace,
+      repoDir: REPO_DIR,
+      vendorDir: path.join(tmpHome, "isolated-vendor"),
+    });
     const res = runSyncUpstream(env, { profile: "dev", dryRun: true });
 
     assert.equal(res.skippedClients.length, 1);
@@ -226,5 +247,131 @@ describe("flow-kit manifests, skills, and CLI", () => {
     assert.deepEqual(res.installClients, ["antigravity", "claude-code"]);
     assert.equal(res.commands.length, 1);
     assert.equal(res.commands[0].args.includes("ask-matt"), false);
+  });
+
+  it("7. auto-clones .vendor/mattpocock-skills from git, links home vendor, and updates", () => {
+    const mockUpstream = path.join(tmpHome, "mock-upstream-git");
+    makeSkillDir(path.join(mockUpstream, "skills"), "tdd");
+    makeSkillDir(path.join(mockUpstream, "skills"), "grill-me");
+    makeSkillDir(path.join(mockUpstream, "skills"), "migrate-to-shoehorn");
+
+    const runGit = (args) => {
+      const r = spawnSync("git", ["-C", mockUpstream, ...args], { encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+    };
+    runGit(["init", "-b", "main"]);
+    runGit(["config", "user.email", "test@example.com"]);
+    runGit(["config", "user.name", "Test"]);
+    runGit(["add", "-A"]);
+    runGit(["commit", "-m", "init upstream"]);
+
+    const vendorDir = path.join(tmpHome, "repo-vendor", "mattpocock-skills");
+    const env = resolveEnvironment({
+      homeDir: tmpHome,
+      repoDir: REPO_DIR,
+      vendorDir,
+      upstreamGitUrl: mockUpstream,
+    });
+    fs.mkdirSync(path.join(tmpHome, ".gemini", "config"), { recursive: true });
+    fs.mkdirSync(path.join(tmpHome, ".claude"), { recursive: true });
+
+    const installRes = runInstall(env, { agents: "antigravity,claude-code" });
+    assert.equal(installRes.vendor.status, "CLONED");
+    assert.equal(fs.existsSync(path.join(vendorDir, "skills", "tdd", "SKILL.md")), true);
+    assert.equal(fs.existsSync(path.join(env.homeVendorDir, "skills", "grill-me", "SKILL.md")), true);
+
+    const doc = runDoctor(env, { agents: "antigravity,claude-code" });
+    assert.equal(doc.vendor.ready, true);
+    assert.equal(doc.clients["claude-code"].upstreamCoverage, "VENDOR_TIER2_READY");
+
+    // Push a new skill to upstream and run update
+    makeSkillDir(path.join(mockUpstream, "skills"), "wayfinder");
+    runGit(["add", "-A"]);
+    runGit(["commit", "-m", "add wayfinder"]);
+
+    const updRes = runUpdate(env, { agents: "antigravity,claude-code" });
+    assert.equal(updRes.vendor.status, "UPDATED");
+    assert.equal(fs.existsSync(path.join(vendorDir, "skills", "wayfinder", "SKILL.md")), true);
+  });
+
+  it("8. degrades gracefully when offline or git clone fails without blocking flow-kit install", () => {
+    const vendorDir = path.join(tmpHome, "repo-vendor", "mattpocock-skills");
+    const env = resolveEnvironment({
+      homeDir: tmpHome,
+      repoDir: REPO_DIR,
+      vendorDir,
+      upstreamGitUrl: path.join(tmpHome, "does-not-exist.git"),
+    });
+    fs.mkdirSync(path.join(tmpHome, ".gemini", "config"), { recursive: true });
+
+    const offRes = runInstall(env, { agents: "antigravity", offline: true });
+    assert.equal(offRes.vendor.status, "SKIPPED_OFFLINE");
+
+    const failRes = runInstall(env, { agents: "antigravity" });
+    assert.equal(failRes.vendor.status, "WARN_CLONE_FAILED");
+    assert.equal(fs.existsSync(vendorDir), false);
+
+    const doc = runDoctor(env, { agents: "antigravity" });
+    assert.equal(doc.clients.antigravity.flowKitStatus, "INSTALLED");
+    assert.equal(doc.vendor.ready, false);
+  });
+
+  it("9. clean-old supports both --archive and direct --purge with safety guard and junction safety", () => {
+    const vendorDir = path.join(tmpHome, "repo-vendor", "mattpocock-skills");
+    const env = resolveEnvironment({
+      homeDir: tmpHome,
+      repoDir: REPO_DIR,
+      vendorDir,
+    });
+
+    // Safety guard: refuse --purge when vendor is not ready
+    assert.throws(() => runCleanOld(env, { mode: "purge" }), /Refusing to purge/);
+
+    // Make vendor ready
+    makeSkillDir(path.join(vendorDir, "skills"), "tdd");
+    makeSkillDir(path.join(vendorDir, "skills"), "wayfinder");
+
+    // Seed Antigravity with old loose upstream + junctioned upstream + unrelated skills
+    const agSkills = path.join(tmpHome, ".gemini", "config", "skills");
+    makeSkillDir(agSkills, "tdd");
+    makeSkillDir(agSkills, "grill-me");
+    makeSkillDir(agSkills, "migrate-to-shoehorn");
+    makeSkillDir(agSkills, "lark-im");
+    makeSkillDir(agSkills, "find-skills");
+
+    const externalTarget = path.join(tmpHome, "external-wayfinder");
+    fs.mkdirSync(externalTarget, { recursive: true });
+    const sentinel = path.join(externalTarget, "SKILL.md");
+    fs.writeFileSync(sentinel, "KEEP ME", "utf8");
+    fs.symlinkSync(
+      externalTarget,
+      path.join(agSkills, "wayfinder"),
+      process.platform === "win32" ? "junction" : "dir"
+    );
+
+    // Seed Codex with old loose upstream + personal skill
+    const codexSkills = path.join(tmpHome, ".codex", "skills");
+    makeSkillDir(codexSkills, "tdd", "codex old tdd");
+    makeSkillDir(codexSkills, "unity-mcp-skill");
+
+    // 1) Archive on Codex
+    const archRes = runCleanOld(env, { mode: "archive", agents: "codex" });
+    assert.equal(archRes.removedCount, 1);
+    assert.ok(archRes.backupDir && fs.existsSync(archRes.backupDir));
+    assert.equal(fs.existsSync(path.join(codexSkills, "tdd")), false);
+    assert.equal(fs.existsSync(path.join(codexSkills, "unity-mcp-skill")), true);
+
+    // 2) Direct purge on Antigravity + wipe backups
+    const purgeRes = runCleanOld(env, { mode: "purge", agents: "antigravity", purgeBackups: true });
+    assert.equal(purgeRes.removedCount, 4);
+    assert.equal(purgeRes.backupDir, null);
+    assert.equal(fs.existsSync(path.join(agSkills, "tdd")), false);
+    assert.equal(fs.existsSync(path.join(agSkills, "grill-me")), false);
+    assert.equal(fs.existsSync(path.join(agSkills, "migrate-to-shoehorn")), false);
+    assert.equal(fs.existsSync(path.join(agSkills, "wayfinder")), false);
+    assert.equal(fs.readFileSync(sentinel, "utf8"), "KEEP ME");
+    assert.equal(fs.existsSync(path.join(agSkills, "lark-im")), true);
+    assert.equal(fs.existsSync(path.join(agSkills, "find-skills")), true);
+    assert.equal(fs.existsSync(env.backupRoot), false);
   });
 });

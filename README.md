@@ -22,19 +22,23 @@ node bin/flow-kit.mjs doctor
 # 2. 预览安装动作（不改动任何文件）
 node bin/flow-kit.mjs install --dry-run
 
-# 3. 执行安装（自动归档冲突旧技能并挂载）
+# 3. 执行安装（挂载 7 块积木 + 自动浅克隆 .vendor/mattpocock-skills 二级隐藏动力库；离线可用 --offline 优雅降级）
 node bin/flow-kit.mjs install
 ```
 
-### 上游 `mattpocock/skills` 安全同步（避免与原生插件重复）
+### 上游 `mattpocock/skills` 二级动力库（零上下文、1 秒升级、老版清理）
+
+`install` 默认把 `mattpocock/skills` 浅克隆到 `.vendor/mattpocock-skills`（已忽略入 `.gitignore`）并链接到 `~/.flow-kit/vendor/mattpocock-skills`：平时**不占用**任何客户端的一级 `<skills>` 菜单与常驻上下文，只有触发升级时才按路径按需读取。
 
 ```bash
-# 只给尚未装原生 mattpocock-skills 插件的客户端补齐上游技能
-node bin/flow-kit.mjs sync-upstream --profile dev --dry-run
-node bin/flow-kit.mjs sync-upstream --profile dev
-```
+# 1 秒升级上游 .vendor 与本机插件
+node bin/flow-kit.mjs update
 
-如果某客户端（如 Codex）已经通过原生插件装了 `mattpocock-skills`，`sync-upstream` 会自动跳过它，不再往 `~/.codex/skills/` 重复塞散装副本；加 `--clean-plugin-shadows` 还能顺手把已被原生插件覆盖的散装重复项归档。
+# 清理各端此前散装的老版 mattpocock 技能（不影响 lark-* 等其他技能）
+node bin/flow-kit.mjs clean-old --archive        # 归档备份到 ~/.flow-kit/backups/（可还原）
+node bin/flow-kit.mjs clean-old --purge --dry-run # 预览直接永久删除老版
+node bin/flow-kit.mjs clean-old --purge           # 直接永久删除老版（可加 --purge-backups 一并清备份）
+```
 
 ### 项目可选挂载片（Layer 2）
 
