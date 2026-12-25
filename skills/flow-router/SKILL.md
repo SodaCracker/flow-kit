@@ -15,13 +15,14 @@ Route tasks cleanly across the adaptive pipeline:
 - **Complex / High-Risk task** (≥ 3 modules, schema/API change, money/auth/concurrency, or ≥ 200 LOC) → upstream `grill-me` → `to-spec` → `to-tickets` → `tdd` / `implement-spec` → `code-review` (resolve unlisted upstream skills from `../../.vendor/_flat/<skill>/SKILL.md` or `~/.flow-kit/vendor/flat/<skill>/SKILL.md`).
 - **Project overrides**: Check `.agents/flow-project.md` if present before routing.
 
-## 2. Four New-Chat Signals (`🚦 阶段收口 · 换窗路标`)
+## 2. Five New-Chat Signals (`🚦 阶段收口 · 换窗路标`)
 
-Recommend opening a new chat whenever ANY of these 4 signals triggers (stay in current window for small unambiguous single-slice runs):
+Recommend opening a new chat whenever ANY of these 5 signals triggers (stay in current window for small unambiguous single-slice runs):
 1. **Mode Switch**: Direction/Spec persisted to disk and shifting from divergent/alignment mode to deterministic coding.
 2. **Slice Closed**: One vertical ticket/slice is implemented, reviewed, and committed; moving to the next ticket.
 3. **Pivot / Failed Loop**: ≥ 2 failed hypotheses or a direction pivot polluted the context with dead-end logs.
 4. **Smart Zone Budget**: > ~15 files read or > ~15 turns elapsed in the current window.
+5. **Model Tier Switch (1 Chat = 1 Main Model)**: Moving between tiers (e.g., `⚡ → 🧠` after a failed debug/escalation, or `🧠 → ⚡` entering coding) requires persisting a brief/handoff and opening a new chat. Never manually switch the main model mid-conversation (it invalidates prompt cache and feeds noisy history to the new model). Exceptions: harness-native Plan/Execute handoff or fresh-context subagents.
 
 ## 3. Three Model Tiers & Checkpoint Card
 
