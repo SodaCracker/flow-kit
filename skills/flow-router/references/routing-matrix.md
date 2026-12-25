@@ -12,12 +12,15 @@
 
 ## Standard Checkpoint Card Template
 
-```text
+Always render the metadata as normal Markdown and put **only** the starter prompt inside its own standalone ````text` fenced code block (no `>` prefix), so every chat UI renders a clean one-click Copy button:
+
 ---
-🚦 【阶段收口 · 建议新开对话】
-- 落盘产物：`<file path or ticket URL>`
-- 换窗标志：✅ <Mode Switch | Slice Closed | Pivot/Failed Loop | Smart Zone | Model Tier Switch>
-- 推荐模型：<🧠 深度推理档 | ⚡ 主力工程档 | 🪶 极速轻量档>（<client model hint>）
-- 新窗首句（直接复制）：
-  > 读取 `<file path>`，执行 `<next skill/slice>`，完成后跑 `<verify gate>` 与 `<review skill>`。
+🚦 **【阶段收口 · 建议新开对话】**
+- **落盘产物**：`<file path or ticket URL>`
+- **换窗标志**：✅ `<Mode Switch | Slice Closed | Pivot/Failed Loop | Smart Zone | Model Tier Switch>`
+- **推荐模型**：`<🧠 深度推理档 | ⚡ 主力工程档 | 🪶 极速轻量档>`（`<client model hint>`）
+- **新窗首句（点击右上角一键复制）**：
+
+```text
+读取 <file path>，执行 <next skill/slice>，完成后跑 <verify gate> 与 <review skill>。
 ```
