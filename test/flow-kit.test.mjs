@@ -414,4 +414,53 @@ describe("flow-kit manifests, skills, and CLI", () => {
     runUninstall(env, { agents: "codex" });
     assert.equal(fs.readFileSync(agentsMd, "utf8"), "# Top\r\n\r\n# Bottom\r\n");
   });
+
+  it("11. keeps version identical across all 4 manifest files", () => {
+    const manifestPaths = [
+      "package.json",
+      "plugin.json",
+      ".claude-plugin/plugin.json",
+      ".codex-plugin/plugin.json",
+    ];
+    const versions = manifestPaths.map((rel) => {
+      const json = JSON.parse(fs.readFileSync(path.join(REPO_DIR, rel), "utf8"));
+      assert.match(json.version, /^\d+\.\d+\.\d+$/, `${rel} must have a valid semver version`);
+      return { rel, version: json.version };
+    });
+
+    const expected = versions[0].version;
+    for (const { rel, version } of versions) {
+      assert.equal(version, expected, `${rel} version (${version}) must match package.json (${expected})`);
+    }
+  });
+
+  it("12. keeps Checkpoint Card starter prompt in a standalone copyable code block", () => {
+    const routingMatrix = fs.readFileSync(
+      path.join(REPO_DIR, "skills", "flow-router", "references", "routing-matrix.md"),
+      "utf8"
+    );
+    const cardStart = routingMatrix.indexOf("🚦 **【阶段收口");
+    assert.notEqual(cardStart, -1, "routing-matrix.md must contain Checkpoint Card template");
+
+    const cardSection = routingMatrix.slice(cardStart);
+    assert.equal(
+      /^>/m.test(cardSection),
+      false,
+      "Checkpoint Card template must not use '>' blockquotes"
+    );
+
+    const codeBlockMatch = cardSection.match(/^```text\r?\n([^\r\n]+)\r?\n```$/m);
+    assert.ok(
+      codeBlockMatch,
+      "Checkpoint Card starter prompt must be in a standalone ```text fenced code block"
+    );
+    assert.ok(
+      codeBlockMatch[1].trim().length > 0,
+      "Checkpoint Card starter prompt code block must not be empty"
+    );
+
+    const rules = fs.readFileSync(path.join(REPO_DIR, "rules", "AGENTS.md"), "utf8");
+    assert.match(rules, /standalone ````text` fenced code block/);
+    assert.match(rules, /never a `>` blockquote/);
+  });
 });
