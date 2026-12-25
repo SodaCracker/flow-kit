@@ -110,7 +110,9 @@ export function resolveEnvironment({
     repoDir: absRepo,
     workspaceDir: absWorkspace,
     repoVendorDir: absVendor,
+    repoFlatVendorDir: path.join(path.dirname(absVendor), "_flat"),
     homeVendorDir: path.join(absHome, ".flow-kit", "vendor", "mattpocock-skills"),
+    homeFlatVendorDir: path.join(absHome, ".flow-kit", "vendor", "flat"),
     upstreamGitUrl: upstreamGitUrl || DEFAULT_UPSTREAM_GIT_URL,
     backupRoot: path.join(absHome, ".flow-kit", "backups"),
     universalSkillsDir: path.join(absHome, ".agents", "skills"),
@@ -387,6 +389,10 @@ export function runDoctor(env, opts = {}) {
   const vendorReady = hasValidVendor(env.repoVendorDir) || hasValidVendor(env.homeVendorDir);
   const activeVendorDir = hasValidVendor(env.repoVendorDir) ? env.repoVendorDir : env.homeVendorDir;
   const vendorSkillsCount = vendorReady ? findVendorSkills(activeVendorDir).length : 0;
+  const flatIndexReady = Boolean(
+    (env.repoFlatVendorDir && fs.existsSync(path.join(env.repoFlatVendorDir, "tdd", "SKILL.md"))) ||
+      (env.homeFlatVendorDir && fs.existsSync(path.join(env.homeFlatVendorDir, "tdd", "SKILL.md")))
+  );
 
   const report = {
     repoDir: env.repoDir,
@@ -395,8 +401,11 @@ export function runDoctor(env, opts = {}) {
     projectConfig: projectConfig ? projectConfig.filePath : null,
     vendor: {
       ready: vendorReady,
+      flatIndexReady,
       path: env.repoVendorDir,
+      flatPath: env.repoFlatVendorDir,
       homeLink: env.homeVendorDir,
+      homeFlatLink: env.homeFlatVendorDir,
       skillsCount: vendorSkillsCount,
     },
     clients: {},
@@ -771,11 +780,9 @@ function stripFencedBlock(filePath, dryRun) {
   // Remove the separator blank line inserted before the fence and trailing newline after fence
   if (before.endsWith(eol + eol)) {
     before = before.slice(0, -eol.length);
-  } else if (before.endsWith(eol) && after.startsWith(eol)) {
-    after = after.slice(eol.length);
   }
-  if (before.endsWith(eol) && after === eol) {
-    after = "";
+  if (before.endsWith(eol) && after.startsWith(eol)) {
+    after = after.slice(eol.length);
   }
   const next = before + after;
   if (!dryRun) {
@@ -970,6 +977,78 @@ export function runInstall(env, opts = {}) {
   };
 }
 
+export function syncFlatVendorIndex(env, dryRun = false) {
+  const vendorDir = env.repoVendorDir;
+  const flatDir = env.repoFlatVendorDir;
+  const homeFlatDir = env.homeFlatVendorDir;
+  if (!hasValidVendor(vendorDir) || !flatDir) {
+    return { flatSkillsCount: 0 };
+  }
+
+  const skills = findVendorSkills(vendorDir);
+  if (dryRun) {
+    return { flatSkillsCount: skills.length };
+  }
+
+  fs.mkdirSync(flatDir, { recursive: true });
+  const activeNames = new Set(skills.map((s) => s.name));
+
+  // Remove stale entries
+  for (const entry of fs.readdirSync(flatDir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".")) continue;
+    if (!activeNames.has(entry.name)) {
+      const p = path.join(flatDir, entry.name);
+      const st = safeLstat(p);
+      if (st?.isSymbolicLink() || readManagedMarker(p)) {
+        removeLinkOrManagedDir(p);
+      } else {
+        fs.rmSync(p, { recursive: true, force: true });
+      }
+    }
+  }
+
+  // Link each upstream skill directly into _flat/<skill>
+  for (const sk of skills) {
+    const dest = path.join(flatDir, sk.name);
+    const st = safeLstat(dest);
+    if (st) {
+      const broken = st.isSymbolicLink() && !fs.existsSync(dest);
+      const real = !broken ? safeRealpath(dest) : null;
+      if (real && normalizePathForCompare(real) === normalizePathForCompare(sk.path)) {
+        continue;
+      }
+      if (broken || st.isSymbolicLink() || readManagedMarker(dest)) {
+        removeLinkOrManagedDir(dest);
+      } else {
+        fs.rmSync(dest, { recursive: true, force: true });
+      }
+    }
+    createDirLinkOrCopy(sk.path, dest, "link", { repoDir: env.repoDir });
+  }
+
+  // Link ~/.flow-kit/vendor/flat -> <repo>/.vendor/_flat
+  if (homeFlatDir) {
+    const st = safeLstat(homeFlatDir);
+    let needHomeFlat = true;
+    if (st) {
+      const broken = st.isSymbolicLink() && !fs.existsSync(homeFlatDir);
+      const real = !broken ? safeRealpath(homeFlatDir) : null;
+      if (real && normalizePathForCompare(real) === normalizePathForCompare(flatDir)) {
+        needHomeFlat = false;
+      } else if (broken || st.isSymbolicLink() || readManagedMarker(homeFlatDir)) {
+        removeLinkOrManagedDir(homeFlatDir);
+      } else {
+        needHomeFlat = false;
+      }
+    }
+    if (needHomeFlat) {
+      createDirLinkOrCopy(flatDir, homeFlatDir, "link", { repoDir: env.repoDir });
+    }
+  }
+
+  return { flatSkillsCount: skills.length };
+}
+
 export function ensureUpstreamVendor(env, opts = {}) {
   const dryRun = Boolean(opts.dryRun);
   const offline = Boolean(opts.offline);
@@ -1002,12 +1081,14 @@ export function ensureUpstreamVendor(env, opts = {}) {
   if (offline) {
     if (hasValidVendor(vendorDir)) {
       ensureHomeVendorLink();
-      return { status: "READY_OFFLINE", vendorDir, skillsCount: countSkills() };
+      const flat = syncFlatVendorIndex(env, dryRun);
+      return { status: "READY_OFFLINE", vendorDir, skillsCount: countSkills(), flatSkillsCount: flat.flatSkillsCount };
     }
     return {
       status: "SKIPPED_OFFLINE",
       vendorDir,
       skillsCount: 0,
+      flatSkillsCount: 0,
       warning: "Offline mode: skipped cloning mattpocock/skills into .vendor",
     };
   }
@@ -1015,7 +1096,8 @@ export function ensureUpstreamVendor(env, opts = {}) {
   if (hasValidVendor(vendorDir)) {
     if (!update) {
       ensureHomeVendorLink();
-      return { status: "ALREADY_PRESENT", vendorDir, skillsCount: countSkills() };
+      const flat = syncFlatVendorIndex(env, dryRun);
+      return { status: "ALREADY_PRESENT", vendorDir, skillsCount: countSkills(), flatSkillsCount: flat.flatSkillsCount };
     }
     if (dryRun) {
       return { status: "DRY_RUN_PULL", vendorDir, skillsCount: countSkills() };
@@ -1026,19 +1108,22 @@ export function ensureUpstreamVendor(env, opts = {}) {
     });
     if (res.status !== 0 || res.error) {
       ensureHomeVendorLink();
+      const flat = syncFlatVendorIndex(env, dryRun);
       return {
         status: "WARN_UPDATE_FAILED",
         vendorDir,
         skillsCount: countSkills(),
+        flatSkillsCount: flat.flatSkillsCount,
         warning: (res.stderr || res.error?.message || "git pull failed").trim(),
       };
     }
     ensureHomeVendorLink();
-    return { status: "UPDATED", vendorDir, skillsCount: countSkills() };
+    const flat = syncFlatVendorIndex(env, dryRun);
+    return { status: "UPDATED", vendorDir, skillsCount: countSkills(), flatSkillsCount: flat.flatSkillsCount };
   }
 
   if (dryRun) {
-    return { status: "DRY_RUN_CLONE", gitUrl, vendorDir, skillsCount: 0 };
+    return { status: "DRY_RUN_CLONE", gitUrl, vendorDir, skillsCount: 0, flatSkillsCount: 0 };
   }
 
   // Remove partial broken vendor dir if any before cloning
@@ -1059,12 +1144,14 @@ export function ensureUpstreamVendor(env, opts = {}) {
       status: "WARN_CLONE_FAILED",
       vendorDir,
       skillsCount: 0,
+      flatSkillsCount: 0,
       warning: (res.stderr || res.error?.message || "git clone failed").trim(),
     };
   }
 
   ensureHomeVendorLink();
-  return { status: "CLONED", vendorDir, skillsCount: countSkills() };
+  const flat = syncFlatVendorIndex(env, dryRun);
+  return { status: "CLONED", vendorDir, skillsCount: countSkills(), flatSkillsCount: flat.flatSkillsCount };
 }
 
 export function runCleanOld(env, opts = {}) {
@@ -1506,7 +1593,7 @@ function printDoctorReport(report) {
     console.log(`  Workspace: ${report.workspaceDir} ${report.projectConfig ? "(flow-project.md found)" : "(no flow-project.md)"}`);
   }
   console.log(
-    `  Vendor:    ${report.vendor.ready ? `READY (${report.vendor.skillsCount} skills)` : "NOT_READY"} -> ${report.vendor.path}`
+    `  Vendor:    ${report.vendor.ready ? `READY (${report.vendor.skillsCount} skills${report.vendor.flatIndexReady ? ", flat index ready" : ""})` : "NOT_READY"} -> ${report.vendor.path}`
   );
   console.log(`  Universal ~/.agents/skills: ${report.universalSkillsCount} entries`);
   console.log("");

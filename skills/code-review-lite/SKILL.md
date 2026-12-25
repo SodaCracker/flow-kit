@@ -13,7 +13,7 @@ Inspect `git status --short` and `git diff --stat` first. Escalate to upstream `
 - Diff is **≥ 200 LOC** or touches **> 3 modules**.
 - Touches **High-Risk Paths** (payment, auth, DDL/migrations, security, or paths in `.agents/flow-project.md`).
 - Preparing a multi-ticket release.
-- **Upstream Resolution**: Read `../../.vendor/mattpocock-skills/skills/engineering/code-review/SKILL.md` (fallback: `~/.flow-kit/vendor/mattpocock-skills/skills/*/code-review/SKILL.md` or installed client skill path).
+- **Upstream Resolution**: Read `../../.vendor/_flat/code-review/SKILL.md` (fallback: `~/.flow-kit/vendor/flat/code-review/SKILL.md` or installed client skill path).
 
 ## Process
 

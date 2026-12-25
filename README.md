@@ -28,7 +28,7 @@ node bin/flow-kit.mjs install
 
 ### 上游 `mattpocock/skills` 二级动力库（零上下文、1 秒升级、老版清理）
 
-`install` 默认把 `mattpocock/skills` 浅克隆到 `.vendor/mattpocock-skills`（已忽略入 `.gitignore`）并链接到 `~/.flow-kit/vendor/mattpocock-skills`：平时**不占用**任何客户端的一级 `<skills>` 菜单与常驻上下文，只有触发升级时才按路径按需读取。
+`install` 默认把 `mattpocock/skills` 浅克隆到 `.vendor/mattpocock-skills`（已忽略入 `.gitignore`），并自动生成一层零猜测扁平索引到 `~/.flow-kit/vendor/flat/<skill>/SKILL.md`：平时**不占用**任何客户端的一级 `<skills>` 菜单与常驻上下文，只有触发升级时才按固定路径一次命中读取。
 
 ```bash
 # 1 秒升级上游 .vendor 与本机插件

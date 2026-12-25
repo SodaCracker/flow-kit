@@ -249,11 +249,11 @@ describe("flow-kit manifests, skills, and CLI", () => {
     assert.equal(res.commands[0].args.includes("ask-matt"), false);
   });
 
-  it("7. auto-clones .vendor/mattpocock-skills from git, links home vendor, and updates", () => {
+  it("7. auto-clones nested .vendor/mattpocock-skills, builds flat index, and updates", () => {
     const mockUpstream = path.join(tmpHome, "mock-upstream-git");
-    makeSkillDir(path.join(mockUpstream, "skills"), "tdd");
-    makeSkillDir(path.join(mockUpstream, "skills"), "grill-me");
-    makeSkillDir(path.join(mockUpstream, "skills"), "migrate-to-shoehorn");
+    makeSkillDir(path.join(mockUpstream, "skills", "engineering"), "tdd");
+    makeSkillDir(path.join(mockUpstream, "skills", "productivity"), "writing-for-agents");
+    makeSkillDir(path.join(mockUpstream, "skills", "misc"), "migrate-to-shoehorn");
 
     const runGit = (args) => {
       const r = spawnSync("git", ["-C", mockUpstream, ...args], { encoding: "utf8" });
@@ -277,21 +277,24 @@ describe("flow-kit manifests, skills, and CLI", () => {
 
     const installRes = runInstall(env, { agents: "antigravity,claude-code" });
     assert.equal(installRes.vendor.status, "CLONED");
-    assert.equal(fs.existsSync(path.join(vendorDir, "skills", "tdd", "SKILL.md")), true);
-    assert.equal(fs.existsSync(path.join(env.homeVendorDir, "skills", "grill-me", "SKILL.md")), true);
+    assert.equal(installRes.vendor.flatSkillsCount, 3);
+    assert.equal(fs.existsSync(path.join(env.repoFlatVendorDir, "writing-for-agents", "SKILL.md")), true);
+    assert.equal(fs.existsSync(path.join(env.homeFlatVendorDir, "tdd", "SKILL.md")), true);
 
     const doc = runDoctor(env, { agents: "antigravity,claude-code" });
     assert.equal(doc.vendor.ready, true);
+    assert.equal(doc.vendor.flatIndexReady, true);
     assert.equal(doc.clients["claude-code"].upstreamCoverage, "VENDOR_TIER2_READY");
 
-    // Push a new skill to upstream and run update
-    makeSkillDir(path.join(mockUpstream, "skills"), "wayfinder");
+    // Push a new nested skill to upstream and run update
+    makeSkillDir(path.join(mockUpstream, "skills", "productivity"), "wayfinder");
     runGit(["add", "-A"]);
     runGit(["commit", "-m", "add wayfinder"]);
 
     const updRes = runUpdate(env, { agents: "antigravity,claude-code" });
     assert.equal(updRes.vendor.status, "UPDATED");
-    assert.equal(fs.existsSync(path.join(vendorDir, "skills", "wayfinder", "SKILL.md")), true);
+    assert.equal(updRes.vendor.flatSkillsCount, 4);
+    assert.equal(fs.existsSync(path.join(env.homeFlatVendorDir, "wayfinder", "SKILL.md")), true);
   });
 
   it("8. degrades gracefully when offline or git clone fails without blocking flow-kit install", () => {
@@ -373,5 +376,42 @@ describe("flow-kit manifests, skills, and CLI", () => {
     assert.equal(fs.existsSync(path.join(agSkills, "lark-im")), true);
     assert.equal(fs.existsSync(path.join(agSkills, "find-skills")), true);
     assert.equal(fs.existsSync(env.backupRoot), false);
+  });
+
+  it("10. handles empty, no-trailing-newline, and mid-file fenced AGENTS.md edge cases", () => {
+    const codexDir = path.join(tmpHome, ".codex");
+    fs.mkdirSync(codexDir, { recursive: true });
+    const agentsMd = path.join(codexDir, "AGENTS.md");
+    const env = resolveEnvironment({
+      homeDir: tmpHome,
+      repoDir: REPO_DIR,
+      vendorDir: path.join(tmpHome, "isolated-vendor"),
+    });
+
+    // Case A: Non-existent AGENTS.md -> install -> uninstall
+    runInstall(env, { agents: "codex", withGlobalRules: true, noVendor: true });
+    assert.ok(fs.readFileSync(agentsMd, "utf8").includes("<!-- flow-kit:start -->"));
+    runUninstall(env, { agents: "codex" });
+    assert.equal(fs.readFileSync(agentsMd, "utf8").trim(), "");
+
+    // Case B: File with no trailing newline
+    fs.writeFileSync(agentsMd, "# Rules\n- A", "utf8");
+    runInstall(env, { agents: "codex", withGlobalRules: true, noVendor: true });
+    runUninstall(env, { agents: "codex" });
+    const afterB = fs.readFileSync(agentsMd, "utf8");
+    assert.equal(afterB.includes("flow-kit:start"), false);
+    assert.equal(afterB.trimEnd(), "# Rules\n- A");
+
+    // Case C: Fenced block in the middle of a CRLF file
+    const midOriginal = "# Top\r\n\r\n<!-- flow-kit:start -->\r\n__OLD_SENTINEL__\r\n<!-- flow-kit:end -->\r\n\r\n# Bottom\r\n";
+    fs.writeFileSync(agentsMd, midOriginal, "utf8");
+    runInstall(env, { agents: "codex", withGlobalRules: true, noVendor: true });
+    const updatedMid = fs.readFileSync(agentsMd, "utf8");
+    assert.ok(updatedMid.includes("# Top\r\n"));
+    assert.ok(updatedMid.includes("# Bottom\r\n"));
+    assert.equal(updatedMid.includes("__OLD_SENTINEL__"), false);
+
+    runUninstall(env, { agents: "codex" });
+    assert.equal(fs.readFileSync(agentsMd, "utf8"), "# Top\r\n\r\n# Bottom\r\n");
   });
 });

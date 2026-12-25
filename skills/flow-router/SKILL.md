@@ -12,7 +12,7 @@ Route tasks cleanly across the adaptive pipeline:
 
 - **Unclear direction / 0→1 / architecture bottleneck / recurring mystery bug** → `polite-xqc` first (no code).
 - **Small scoped task** (≤ 2 files, no schema/contract change) → `spec-lite` → `tdd-lite` → `code-review-lite`.
-- **Complex / High-Risk task** (≥ 3 modules, schema/API change, money/auth/concurrency, or ≥ 200 LOC) → upstream `grill-me` → `to-spec` → `to-tickets` → `tdd` / `implement-spec` → `code-review` (resolve unlisted upstream skills from `../../.vendor/mattpocock-skills/skills/{engineering,productivity,misc}/<skill>/SKILL.md` or `~/.flow-kit/vendor/mattpocock-skills/skills/*/<skill>/SKILL.md`).
+- **Complex / High-Risk task** (≥ 3 modules, schema/API change, money/auth/concurrency, or ≥ 200 LOC) → upstream `grill-me` → `to-spec` → `to-tickets` → `tdd` / `implement-spec` → `code-review` (resolve unlisted upstream skills from `../../.vendor/_flat/<skill>/SKILL.md` or `~/.flow-kit/vendor/flat/<skill>/SKILL.md`).
 - **Project overrides**: Check `.agents/flow-project.md` if present before routing.
 
 ## 2. Four New-Chat Signals (`🚦 阶段收口 · 换窗路标`)

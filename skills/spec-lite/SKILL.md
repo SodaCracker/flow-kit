@@ -17,7 +17,7 @@ Fast, single-turn alignment and micro-spec for small/medium scoped changes.
      - Touches **≥ 3 modules** or alters DB schema / public API contracts.
      - Requires **≥ 3 separate vertical tickets** or cross-repo coordination.
      - Has unresolved multi-role business policy conflicts.
-   - **Upstream Resolution**: Read `../../.vendor/mattpocock-skills/skills/{engineering,productivity,misc}/<skill>/SKILL.md` (fallback: `~/.flow-kit/vendor/mattpocock-skills/skills/*/<skill>/SKILL.md` or installed client skill path).
+   - **Upstream Resolution**: Read `../../.vendor/_flat/<skill>/SKILL.md` (fallback: `~/.flow-kit/vendor/flat/<skill>/SKILL.md` or installed client skill path).
 
 3. **Ask at most 3 high-leverage questions (1 turn)**
    - If unambiguous, ask **0** questions and proceed directly.
