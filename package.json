@@ -1,0 +1,20 @@
+{
+  "name": "flow-kit",
+  "version": "0.1.0",
+  "description": "Plug-and-play adaptive AI engineering workflow: Polite xQc divergent framing, Lite/Full auto-routing for Matt Pocock skills, new-chat & model-tier checkpoints, and newcomer tour.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "flow-kit": "./bin/flow-kit.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/flow-kit.test.mjs",
+    "doctor": "node bin/flow-kit.mjs doctor",
+    "install:dry": "node bin/flow-kit.mjs install --dry-run",
+    "install:local": "node bin/flow-kit.mjs install",
+    "uninstall:local": "node bin/flow-kit.mjs uninstall"
+  }
+}

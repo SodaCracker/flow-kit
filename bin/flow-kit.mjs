@@ -1,0 +1,1224 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DEFAULT_REPO_DIR = path.resolve(__dirname, "..");
+
+export const FLOW_KIT_SKILLS = [
+  "polite-xqc",
+  "spec-lite",
+  "tdd-lite",
+  "diagnosing-bugs-lite",
+  "code-review-lite",
+  "flow-router",
+  "flow-tour",
+];
+
+export const UPSTREAM_PROFILES = {
+  lite: ["grill-me", "grilling", "prototype", "to-spec", "to-tickets"],
+  dev: [
+    "ask-matt",
+    "code-review",
+    "codebase-design",
+    "diagnosing-bugs",
+    "domain-modeling",
+    "grill-me",
+    "grill-with-docs",
+    "grilling",
+    "handoff",
+    "implement",
+    "prototype",
+    "tdd",
+    "to-spec",
+    "to-tickets",
+  ],
+  full: [
+    "ask-matt",
+    "code-review",
+    "codebase-design",
+    "diagnosing-bugs",
+    "domain-modeling",
+    "grill-me",
+    "grill-with-docs",
+    "grilling",
+    "handoff",
+    "implement",
+    "implement-spec",
+    "improve-codebase-architecture",
+    "prototype",
+    "research",
+    "retro",
+    "tdd",
+    "teach",
+    "to-questionnaire",
+    "to-spec",
+    "to-tickets",
+    "wait-what",
+    "wayfinder",
+    "wizard",
+    "writing-for-agents",
+  ],
+};
+
+const FENCE_START = "<!-- flow-kit:start -->";
+const FENCE_END = "<!-- flow-kit:end -->";
+const MANAGED_MARKER = ".flow-kit-managed.json";
+
+export function resolveEnvironment({
+  homeDir = os.homedir(),
+  workspaceDir = null,
+  repoDir = DEFAULT_REPO_DIR,
+} = {}) {
+  const absHome = path.resolve(homeDir);
+  const absRepo = path.resolve(repoDir);
+  const absWorkspace = workspaceDir ? path.resolve(workspaceDir) : null;
+
+  return {
+    homeDir: absHome,
+    repoDir: absRepo,
+    workspaceDir: absWorkspace,
+    backupRoot: path.join(absHome, ".flow-kit", "backups"),
+    universalSkillsDir: path.join(absHome, ".agents", "skills"),
+    universalLockFile: path.join(absHome, ".agents", ".skill-lock.json"),
+    clients: {
+      antigravity: {
+        id: "antigravity",
+        label: "Antigravity",
+        rootDir: path.join(absHome, ".gemini", "config"),
+        skillsDir: path.join(absHome, ".gemini", "config", "skills"),
+        pluginsDir: path.join(absHome, ".gemini", "config", "plugins"),
+        pluginTarget: path.join(absHome, ".gemini", "config", "plugins", "flow-kit"),
+        rulesFile: null, // Uses plugin rules/AGENTS.md; never touch config.json
+      },
+      codex: {
+        id: "codex",
+        label: "Codex / ChatGPT",
+        rootDir: path.join(absHome, ".codex"),
+        skillsDir: path.join(absHome, ".codex", "skills"),
+        pluginsDir: path.join(absHome, ".codex", "plugins"),
+        pluginTarget: null,
+        rulesFile: path.join(absHome, ".codex", "AGENTS.md"),
+      },
+      "claude-code": {
+        id: "claude-code",
+        label: "Claude Code",
+        rootDir: path.join(absHome, ".claude"),
+        skillsDir: path.join(absHome, ".claude", "skills"),
+        pluginsDir: path.join(absHome, ".claude", "plugins"),
+        pluginTarget: null,
+        rulesFile: path.join(absHome, ".claude", "CLAUDE.md"),
+      },
+    },
+  };
+}
+
+function safeLstat(targetPath) {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch {
+    return null;
+  }
+}
+
+function safeRealpath(targetPath) {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return null;
+  }
+}
+
+function normalizePathForCompare(p) {
+  if (!p) return "";
+  const resolved = path.resolve(p);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function readManagedMarker(dirPath) {
+  const markerPath = path.join(dirPath, MANAGED_MARKER);
+  if (!fs.existsSync(markerPath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(markerPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function readJsonSafe(filePath) {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function listSkillEntries(skillsDir) {
+  const results = [];
+  if (!skillsDir || !fs.existsSync(skillsDir)) return results;
+  let entries;
+  try {
+    entries = fs.readdirSync(skillsDir, { withFileTypes: true });
+  } catch {
+    return results;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue; // ignore .system, .DS_Store, etc.
+    const fullPath = path.join(skillsDir, entry.name);
+    const lstat = safeLstat(fullPath);
+    if (!lstat) continue;
+    const isSymlink = lstat.isSymbolicLink();
+    const existsTarget = fs.existsSync(fullPath);
+    const realPath = existsTarget ? safeRealpath(fullPath) : null;
+    const isDir = existsTarget && fs.statSync(fullPath).isDirectory();
+    if (!isSymlink && !isDir) continue;
+    results.push({
+      name: entry.name,
+      path: fullPath,
+      isSymlink,
+      broken: isSymlink && !existsTarget,
+      realPath,
+      managed: isDir ? readManagedMarker(fullPath) : null,
+      hasSkillMd: isDir && fs.existsSync(path.join(fullPath, "SKILL.md")),
+    });
+  }
+  return results;
+}
+
+function scanPluginSkills(pluginsDir) {
+  const found = []; // { pluginName, pluginDir, skillName, skillPath, isSymlink, broken, realPath, managed }
+  if (!pluginsDir || !fs.existsSync(pluginsDir)) return found;
+
+  const seenSkillDirs = new Set();
+  function walk(dir, depth) {
+    if (depth > 5) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name === ".git") continue;
+      if (entry.name.startsWith(".") && entry.name !== ".codex-plugin" && entry.name !== ".claude-plugin") {
+        continue;
+      }
+      const fullPath = path.join(dir, entry.name);
+      const lstat = safeLstat(fullPath);
+      if (!lstat) continue;
+      if (lstat.isSymbolicLink() && !fs.existsSync(fullPath)) continue;
+
+      const isDir = fs.existsSync(fullPath) && fs.statSync(fullPath).isDirectory();
+      if (!isDir) continue;
+
+      if (entry.name === "skills") {
+        const parentPluginDir = dir;
+        const manifest =
+          readJsonSafe(path.join(parentPluginDir, "plugin.json")) ||
+          readJsonSafe(path.join(parentPluginDir, ".codex-plugin", "plugin.json")) ||
+          readJsonSafe(path.join(parentPluginDir, ".claude-plugin", "plugin.json"));
+        const pluginName = manifest?.name || path.basename(parentPluginDir);
+        const managed = readManagedMarker(parentPluginDir);
+        const realPlugin = safeRealpath(parentPluginDir);
+
+        for (const sk of listSkillEntries(fullPath)) {
+          if (seenSkillDirs.has(sk.path)) continue;
+          seenSkillDirs.add(sk.path);
+          found.push({
+            pluginName,
+            pluginDir: parentPluginDir,
+            pluginRealPath: realPlugin,
+            pluginManaged: managed,
+            skillName: sk.name,
+            skillPath: sk.path,
+            isSymlink: sk.isSymlink,
+            broken: sk.broken,
+            realPath: sk.realPath,
+          });
+        }
+        continue;
+      }
+
+      walk(fullPath, depth + 1);
+    }
+  }
+
+  walk(pluginsDir, 0);
+  return found;
+}
+
+export function parseFlowProjectConfig(workspaceDir) {
+  if (!workspaceDir) return null;
+  const filePath = path.join(workspaceDir, ".agents", "flow-project.md");
+  if (!fs.existsSync(filePath)) return null;
+  const raw = fs.readFileSync(filePath, "utf8");
+  const lines = raw.split(/\r?\n/);
+
+  const excludeUpstream = [];
+  const overrides = {};
+  let section = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^-+\s*excludeUpstream\s*:/i.test(trimmed) || /^excludeUpstream\s*:/i.test(trimmed)) {
+      section = "excludeUpstream";
+      continue;
+    }
+    if (/^-+\s*overrides\s*:/i.test(trimmed) || /^overrides\s*:/i.test(trimmed)) {
+      section = "overrides";
+      continue;
+    }
+    if (trimmed.startsWith("#")) {
+      section = null;
+      continue;
+    }
+    if (!trimmed) continue;
+
+    if (section === "excludeUpstream" && trimmed.startsWith("-")) {
+      const val = trimmed.replace(/^-\s*/, "").replace(/[`'"]/g, "").trim();
+      if (val) excludeUpstream.push(val);
+    } else if (section === "overrides" && trimmed.startsWith("-")) {
+      const m = trimmed.replace(/^-\s*/, "").match(/^`?([^`:]+)`?\s*:\s*`?([^`]+)`?$/);
+      if (m) overrides[m[1].trim()] = m[2].trim();
+    } else if (!line.startsWith(" ") && !line.startsWith("\t") && !trimmed.startsWith("-")) {
+      section = null;
+    }
+  }
+
+  return { filePath, excludeUpstream, overrides };
+}
+
+function isManagedFromRepo(entry, expectedTargetDir, repoDir) {
+  if (!entry) return false;
+  if (entry.realPath && normalizePathForCompare(entry.realPath) === normalizePathForCompare(expectedTargetDir)) {
+    return true;
+  }
+  if (
+    entry.managed &&
+    entry.managed.managedBy === "flow-kit" &&
+    normalizePathForCompare(entry.managed.sourceRepo) === normalizePathForCompare(repoDir)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function runDoctor(env, opts = {}) {
+  const targetAgents = resolveTargetAgents(env, opts.agents || "auto");
+  const universalSkills = listSkillEntries(env.universalSkillsDir);
+  const projectConfig = parseFlowProjectConfig(env.workspaceDir);
+  const workspaceSkills = env.workspaceDir
+    ? listSkillEntries(path.join(env.workspaceDir, ".agents", "skills"))
+    : [];
+
+  const report = {
+    repoDir: env.repoDir,
+    homeDir: env.homeDir,
+    workspaceDir: env.workspaceDir,
+    projectConfig: projectConfig ? projectConfig.filePath : null,
+    clients: {},
+    universalSkillsCount: universalSkills.length,
+    workspaceSkills: workspaceSkills.map((s) => s.name),
+    summary: {
+      collisions: 0,
+      duplicateShadows: 0,
+      brokenLinks: 0,
+      workspaceOverrides: 0,
+    },
+  };
+
+  const upstreamAllSet = new Set(UPSTREAM_PROFILES.full);
+  const upstreamDevSet = new Set(UPSTREAM_PROFILES.dev);
+  const flowKitSet = new Set(FLOW_KIT_SKILLS);
+
+  for (const clientId of Object.keys(env.clients)) {
+    const client = env.clients[clientId];
+    const detected = fs.existsSync(client.rootDir);
+    const selected = targetAgents.includes(clientId);
+    const looseSkills = listSkillEntries(client.skillsDir);
+    const pluginSkills = scanPluginSkills(client.pluginsDir);
+
+    const brokenLinks = [];
+    for (const s of looseSkills) {
+      if (s.broken) brokenLinks.push({ layer: "loose", name: s.name, path: s.path });
+    }
+    for (const p of pluginSkills) {
+      if (p.broken) brokenLinks.push({ layer: "plugin", name: p.skillName, path: p.skillPath });
+    }
+
+    // Flow Kit status
+    let flowKitStatus = "NOT_INSTALLED";
+    let flowKitMode = null;
+    const flowKitInstalledSkills = [];
+    const flowKitCollisions = [];
+
+    if (client.pluginTarget) {
+      const lstat = safeLstat(client.pluginTarget);
+      if (lstat) {
+        const broken = lstat.isSymbolicLink() && !fs.existsSync(client.pluginTarget);
+        const real = !broken ? safeRealpath(client.pluginTarget) : null;
+        const managed = !broken ? readManagedMarker(client.pluginTarget) : null;
+        if (broken) {
+          brokenLinks.push({ layer: "plugin", name: "flow-kit", path: client.pluginTarget });
+        } else if (
+          (real && normalizePathForCompare(real) === normalizePathForCompare(env.repoDir)) ||
+          (managed?.managedBy === "flow-kit" &&
+            normalizePathForCompare(managed.sourceRepo) === normalizePathForCompare(env.repoDir))
+        ) {
+          flowKitMode = lstat.isSymbolicLink() ? "link" : "copy";
+          const installedInPlugin = pluginSkills
+            .filter((p) => normalizePathForCompare(p.pluginDir) === normalizePathForCompare(client.pluginTarget))
+            .map((p) => p.skillName);
+          flowKitInstalledSkills.push(...installedInPlugin);
+          flowKitStatus =
+            FLOW_KIT_SKILLS.every((s) => installedInPlugin.includes(s)) ? "INSTALLED" : "PARTIAL";
+        } else {
+          flowKitCollisions.push({ name: "flow-kit", path: client.pluginTarget, reason: "UNMANAGED_PLUGIN_DIR" });
+        }
+      }
+      // Also check loose skills shadowing flow-kit
+      for (const s of looseSkills) {
+        if (flowKitSet.has(s.name)) {
+          flowKitCollisions.push({
+            name: s.name,
+            path: s.path,
+            reason: s.broken ? "BROKEN_LINK" : "LOOSE_SHADOW_OVER_PLUGIN",
+          });
+        }
+      }
+    } else {
+      for (const sk of FLOW_KIT_SKILLS) {
+        const entry = looseSkills.find((s) => s.name === sk);
+        if (!entry) continue;
+        const expected = path.join(env.repoDir, "skills", sk);
+        if (isManagedFromRepo(entry, expected, env.repoDir)) {
+          flowKitInstalledSkills.push(sk);
+          if (!flowKitMode) flowKitMode = entry.isSymlink ? "link" : "copy";
+        } else {
+          flowKitCollisions.push({
+            name: sk,
+            path: entry.path,
+            reason: entry.broken ? "BROKEN_LINK" : "COLLISION_UNMANAGED",
+          });
+        }
+      }
+      if (flowKitInstalledSkills.length === FLOW_KIT_SKILLS.length) {
+        flowKitStatus = "INSTALLED";
+      } else if (flowKitInstalledSkills.length > 0) {
+        flowKitStatus = "PARTIAL";
+      }
+    }
+
+    // Cross-layer duplicate shadows across loose skills & plugins
+    const byName = new Map();
+    for (const s of looseSkills) {
+      if (s.broken) continue;
+      if (!byName.has(s.name)) byName.set(s.name, []);
+      byName.get(s.name).push({ layer: "loose", source: s.path });
+    }
+    for (const p of pluginSkills) {
+      if (p.broken) continue;
+      if (!byName.has(p.skillName)) byName.set(p.skillName, []);
+      byName.get(p.skillName).push({ layer: `plugin:${p.pluginName}`, source: p.skillPath });
+    }
+    const duplicateShadows = [];
+    for (const [name, locs] of byName.entries()) {
+      if (locs.length > 1) {
+        duplicateShadows.push({ name, locations: locs });
+      }
+    }
+
+    // Upstream mattpocock/skills coverage
+    const mpPluginHits = pluginSkills.filter(
+      (p) => p.pluginName === "mattpocock-skills" || p.pluginDir.includes("mattpocock-skills")
+    );
+    const mpLooseHits = looseSkills.filter((s) => !s.broken && upstreamAllSet.has(s.name));
+    let upstreamCoverage = "MISSING";
+    if (mpPluginHits.length > 0 && mpLooseHits.length > 0) {
+      upstreamCoverage = "DUPLICATED_PLUGIN_AND_LOOSE";
+    } else if (mpPluginHits.length > 0) {
+      upstreamCoverage = "NATIVE_PLUGIN";
+    } else if (mpLooseHits.length > 0) {
+      upstreamCoverage = "LOOSE_SKILLS";
+    }
+
+    const devCount = new Set([
+      ...mpPluginHits.map((p) => p.skillName).filter((n) => upstreamDevSet.has(n)),
+      ...mpLooseHits.map((s) => s.name).filter((n) => upstreamDevSet.has(n)),
+    ]).size;
+
+    const fullCount = new Set([
+      ...mpPluginHits.map((p) => p.skillName).filter((n) => upstreamAllSet.has(n)),
+      ...mpLooseHits.map((s) => s.name).filter((n) => upstreamAllSet.has(n)),
+    ]).size;
+
+    // Workspace overrides
+    const wsOverrides = [];
+    for (const ws of workspaceSkills) {
+      if (flowKitSet.has(ws.name) || upstreamAllSet.has(ws.name) || byName.has(ws.name)) {
+        wsOverrides.push({
+          name: ws.name,
+          path: ws.path,
+          shadowsFlowKit: flowKitSet.has(ws.name),
+          shadowsUpstream: upstreamAllSet.has(ws.name),
+        });
+      }
+    }
+
+    report.summary.collisions += flowKitCollisions.length;
+    report.summary.duplicateShadows += duplicateShadows.length;
+    report.summary.brokenLinks += brokenLinks.length;
+    report.summary.workspaceOverrides = Math.max(report.summary.workspaceOverrides, wsOverrides.length);
+
+    report.clients[clientId] = {
+      id: clientId,
+      label: client.label,
+      detected,
+      selected,
+      flowKitStatus,
+      flowKitMode,
+      flowKitInstalledSkills,
+      flowKitCollisions,
+      duplicateShadows,
+      brokenLinks,
+      upstreamCoverage,
+      upstreamPluginSkillsCount: mpPluginHits.length,
+      upstreamLooseSkillsCount: mpLooseHits.length,
+      upstreamDevCoverage: `${devCount}/${UPSTREAM_PROFILES.dev.length}`,
+      upstreamFullCoverage: `${fullCount}/${UPSTREAM_PROFILES.full.length}`,
+      looseSkillsTotal: looseSkills.length,
+      wsOverrides,
+    };
+  }
+
+  return report;
+}
+
+function resolveTargetAgents(env, agentsArg) {
+  const all = Object.keys(env.clients);
+  if (!agentsArg || agentsArg === "auto") {
+    const detected = all.filter((id) => fs.existsSync(env.clients[id].rootDir));
+    return detected.length > 0 ? detected : ["antigravity"];
+  }
+  const requested = agentsArg
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const id of requested) {
+    if (!env.clients[id]) {
+      throw new Error(`Unknown client "${id}". Supported: ${all.join(", ")}`);
+    }
+  }
+  return requested;
+}
+
+function timestampSlug() {
+  return new Date().toISOString().replace(/[:.]/g, "-");
+}
+
+export function copyDirFiltered(srcDir, destDir, excludeNames = new Set([".git", "node_modules", "test", ".scratch", "tmp"])) {
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    if (excludeNames.has(entry.name)) continue;
+    const srcPath = path.join(srcDir, entry.name);
+    const destPath = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirFiltered(srcPath, destPath, excludeNames);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
+export function createDirLinkOrCopy(targetDir, destDir, mode = "link", meta = {}) {
+  fs.mkdirSync(path.dirname(destDir), { recursive: true });
+  if (mode === "link") {
+    try {
+      fs.symlinkSync(targetDir, destDir, process.platform === "win32" ? "junction" : "dir");
+      return "link";
+    } catch (err) {
+      if (err.code !== "EPERM" && err.code !== "ENOSYS") {
+        throw err;
+      }
+      // Fall back to managed copy if symlink/junction is disallowed
+    }
+  }
+  copyDirFiltered(targetDir, destDir);
+  fs.writeFileSync(
+    path.join(destDir, MANAGED_MARKER),
+    JSON.stringify(
+      {
+        managedBy: "flow-kit",
+        sourceRepo: meta.repoDir || targetDir,
+        version: meta.version || "0.1.0",
+        syncedAt: new Date().toISOString(),
+      },
+      null,
+      2
+    ) + "\n",
+    "utf8"
+  );
+  return "copy";
+}
+
+export function removeLinkOrManagedDir(destDir) {
+  const st = safeLstat(destDir);
+  if (!st) return false;
+  if (st.isSymbolicLink()) {
+    try {
+      fs.unlinkSync(destDir);
+    } catch (err) {
+      if (err.code === "EPERM" || err.code === "EISDIR") {
+        fs.rmdirSync(destDir);
+      } else {
+        throw err;
+      }
+    }
+    return true;
+  }
+  if (fs.existsSync(path.join(destDir, MANAGED_MARKER))) {
+    fs.rmSync(destDir, { recursive: true, force: true });
+    return true;
+  }
+  throw new Error(`Refusing to delete unmanaged directory: ${destDir}`);
+}
+
+export function archiveCollision(srcPath, backupDir, meta = {}) {
+  const st = safeLstat(srcPath);
+  if (!st) return null;
+  fs.mkdirSync(backupDir, { recursive: true });
+  const destPath = path.join(backupDir, meta.name || path.basename(srcPath));
+
+  if (st.isSymbolicLink()) {
+    const linkTarget = fs.readlinkSync(srcPath);
+    removeLinkOrManagedDir(srcPath);
+    return { archived: false, unlinkedBrokenOrForeignLink: true, srcPath, linkTarget };
+  }
+
+  try {
+    fs.renameSync(srcPath, destPath);
+  } catch (err) {
+    if (err.code === "EXDEV") {
+      copyDirFiltered(srcPath, destPath, new Set());
+      fs.rmSync(srcPath, { recursive: true, force: true });
+    } else {
+      throw err;
+    }
+  }
+
+  const manifestPath = path.join(meta.batchDir || path.dirname(backupDir), "backup-manifest.json");
+  const manifest = readJsonSafe(manifestPath) || { createdAt: new Date().toISOString(), entries: [] };
+  manifest.entries.push({
+    client: meta.client || "unknown",
+    kind: meta.kind || "skill",
+    name: meta.name || path.basename(srcPath),
+    originalPath: srcPath,
+    backupPath: destPath,
+  });
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+  return { archived: true, srcPath, backupPath: destPath, manifestPath };
+}
+
+function upsertFencedBlock(filePath, blockText, backupBatchDir, clientId, dryRun) {
+  const exists = fs.existsSync(filePath);
+  const original = exists ? fs.readFileSync(filePath, "utf8") : "";
+  const eol = original.includes("\r\n") ? "\r\n" : "\n";
+  const normalizedBlock = blockText.replace(/\r?\n/g, eol).trimEnd();
+  const fenced = `${FENCE_START}${eol}${normalizedBlock}${eol}${FENCE_END}`;
+
+  let next;
+  const startIdx = original.indexOf(FENCE_START);
+  const endIdx = original.indexOf(FENCE_END);
+  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+    next = original.slice(0, startIdx) + fenced + original.slice(endIdx + FENCE_END.length);
+  } else if (!original.trim()) {
+    next = fenced + eol;
+  } else {
+    const trailing = original.endsWith(eol) ? "" : eol;
+    next = original + trailing + eol + fenced + eol;
+  }
+
+  if (next === original) {
+    return { changed: false, filePath };
+  }
+
+  if (!dryRun) {
+    if (exists && backupBatchDir) {
+      const backupFileDir = path.join(backupBatchDir, clientId);
+      fs.mkdirSync(backupFileDir, { recursive: true });
+      const backupPath = path.join(backupFileDir, path.basename(filePath));
+      if (!fs.existsSync(backupPath)) {
+        fs.copyFileSync(filePath, backupPath);
+      }
+    }
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, next, "utf8");
+  }
+  return { changed: true, filePath };
+}
+
+function stripFencedBlock(filePath, dryRun) {
+  if (!fs.existsSync(filePath)) return { changed: false, filePath };
+  const original = fs.readFileSync(filePath, "utf8");
+  const eol = original.includes("\r\n") ? "\r\n" : "\n";
+  const startIdx = original.indexOf(FENCE_START);
+  const endIdx = original.indexOf(FENCE_END);
+  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
+    return { changed: false, filePath };
+  }
+
+  let before = original.slice(0, startIdx);
+  let after = original.slice(endIdx + FENCE_END.length);
+  // Remove the separator blank line inserted before the fence and trailing newline after fence
+  if (before.endsWith(eol + eol)) {
+    before = before.slice(0, -eol.length);
+  } else if (before.endsWith(eol) && after.startsWith(eol)) {
+    after = after.slice(eol.length);
+  }
+  if (before.endsWith(eol) && after === eol) {
+    after = "";
+  }
+  const next = before + after;
+  if (!dryRun) {
+    fs.writeFileSync(filePath, next, "utf8");
+  }
+  return { changed: true, filePath };
+}
+
+export function runInstall(env, opts = {}) {
+  const dryRun = Boolean(opts.dryRun);
+  const mode = opts.mode || "link";
+  const antigravityMode = opts.antigravityMode === "auto" || !opts.antigravityMode ? mode : opts.antigravityMode;
+  const targetAgents = resolveTargetAgents(env, opts.agents || "auto");
+  const batchId = timestampSlug();
+  const batchDir = path.join(env.backupRoot, batchId);
+  const pkg = readJsonSafe(path.join(env.repoDir, "package.json")) || { version: "0.1.0" };
+  const ruleText = fs.readFileSync(path.join(env.repoDir, "rules", "AGENTS.md"), "utf8");
+
+  const actions = [];
+
+  for (const clientId of targetAgents) {
+    const client = env.clients[clientId];
+
+    if (clientId === "antigravity") {
+      // 1. Archive/clean any colliding loose skills in ~/.gemini/config/skills/
+      for (const sk of FLOW_KIT_SKILLS) {
+        const loosePath = path.join(client.skillsDir, sk);
+        const st = safeLstat(loosePath);
+        if (!st) continue;
+        if (dryRun) {
+          actions.push({ client: clientId, action: "ARCHIVE_COLLISION", path: loosePath });
+        } else {
+          const res = archiveCollision(loosePath, path.join(batchDir, clientId), {
+            batchDir,
+            client: clientId,
+            kind: "skill",
+            name: sk,
+          });
+          actions.push({ client: clientId, action: "ARCHIVE_COLLISION", ...res });
+        }
+      }
+
+      // 2. Install plugin directory into ~/.gemini/config/plugins/flow-kit
+      const destPlugin = client.pluginTarget;
+      const st = safeLstat(destPlugin);
+      let needInstall = true;
+      if (st) {
+        const broken = st.isSymbolicLink() && !fs.existsSync(destPlugin);
+        const real = !broken ? safeRealpath(destPlugin) : null;
+        const managed = !broken ? readManagedMarker(destPlugin) : null;
+        const isOurLink =
+          st.isSymbolicLink() &&
+          real &&
+          normalizePathForCompare(real) === normalizePathForCompare(env.repoDir);
+        const isOurCopy =
+          !st.isSymbolicLink() &&
+          managed?.managedBy === "flow-kit" &&
+          normalizePathForCompare(managed.sourceRepo) === normalizePathForCompare(env.repoDir);
+
+        if (isOurLink && antigravityMode === "link") {
+          needInstall = false;
+          actions.push({ client: clientId, action: "ALREADY_CURRENT", path: destPlugin, mode: "link" });
+        } else if (broken || isOurLink || isOurCopy) {
+          if (!dryRun) removeLinkOrManagedDir(destPlugin);
+        } else {
+          if (!dryRun) {
+            archiveCollision(destPlugin, path.join(batchDir, clientId), {
+              batchDir,
+              client: clientId,
+              kind: "plugin",
+              name: "flow-kit",
+            });
+          } else {
+            actions.push({ client: clientId, action: "ARCHIVE_COLLISION", path: destPlugin });
+          }
+        }
+      }
+
+      if (needInstall) {
+        if (dryRun) {
+          actions.push({ client: clientId, action: "INSTALL_PLUGIN", path: destPlugin, mode: antigravityMode });
+        } else {
+          const usedMode = createDirLinkOrCopy(env.repoDir, destPlugin, antigravityMode, {
+            repoDir: env.repoDir,
+            version: pkg.version,
+          });
+          actions.push({ client: clientId, action: "INSTALL_PLUGIN", path: destPlugin, mode: usedMode });
+        }
+      }
+    } else {
+      // codex / claude-code: per-skill links in <client>/skills/<skill>
+      for (const sk of FLOW_KIT_SKILLS) {
+        const srcSkill = path.join(env.repoDir, "skills", sk);
+        const destSkill = path.join(client.skillsDir, sk);
+        const st = safeLstat(destSkill);
+        let needInstall = true;
+
+        if (st) {
+          const broken = st.isSymbolicLink() && !fs.existsSync(destSkill);
+          const real = !broken ? safeRealpath(destSkill) : null;
+          const managed = !broken ? readManagedMarker(destSkill) : null;
+          const isOurLink =
+            st.isSymbolicLink() &&
+            real &&
+            normalizePathForCompare(real) === normalizePathForCompare(srcSkill);
+          const isOurCopy =
+            !st.isSymbolicLink() &&
+            managed?.managedBy === "flow-kit" &&
+            normalizePathForCompare(managed.sourceRepo) === normalizePathForCompare(env.repoDir);
+
+          if (isOurLink && mode === "link") {
+            needInstall = false;
+            actions.push({ client: clientId, skill: sk, action: "ALREADY_CURRENT", path: destSkill });
+          } else if (broken || isOurLink || isOurCopy) {
+            if (!dryRun) removeLinkOrManagedDir(destSkill);
+          } else {
+            if (dryRun) {
+              actions.push({ client: clientId, skill: sk, action: "ARCHIVE_COLLISION", path: destSkill });
+            } else {
+              const res = archiveCollision(destSkill, path.join(batchDir, clientId), {
+                batchDir,
+                client: clientId,
+                kind: "skill",
+                name: sk,
+              });
+              actions.push({ client: clientId, skill: sk, action: "ARCHIVE_COLLISION", ...res });
+            }
+          }
+        }
+
+        if (needInstall) {
+          if (dryRun) {
+            actions.push({ client: clientId, skill: sk, action: "INSTALL_SKILL", path: destSkill, mode });
+          } else {
+            const usedMode = createDirLinkOrCopy(srcSkill, destSkill, mode, {
+              repoDir: env.repoDir,
+              version: pkg.version,
+            });
+            actions.push({ client: clientId, skill: sk, action: "INSTALL_SKILL", path: destSkill, mode: usedMode });
+          }
+        }
+      }
+
+      if (opts.withGlobalRules && client.rulesFile) {
+        const res = upsertFencedBlock(client.rulesFile, ruleText, batchDir, clientId, dryRun);
+        actions.push({ client: clientId, action: res.changed ? "UPDATE_RULES" : "RULES_CURRENT", path: client.rulesFile });
+      }
+    }
+
+    if (opts.pruneBrokenLinks) {
+      for (const s of listSkillEntries(client.skillsDir)) {
+        if (s.broken) {
+          if (!dryRun) removeLinkOrManagedDir(s.path);
+          actions.push({ client: clientId, action: "PRUNE_BROKEN_LINK", path: s.path });
+        }
+      }
+    }
+  }
+
+  return {
+    dryRun,
+    batchId: fs.existsSync(batchDir) ? batchId : null,
+    backupDir: fs.existsSync(batchDir) ? batchDir : null,
+    actions,
+  };
+}
+
+export function runUninstall(env, opts = {}) {
+  const dryRun = Boolean(opts.dryRun);
+  const targetAgents = resolveTargetAgents(env, opts.agents || "auto");
+  const actions = [];
+
+  for (const clientId of targetAgents) {
+    const client = env.clients[clientId];
+    if (clientId === "antigravity") {
+      const destPlugin = client.pluginTarget;
+      const st = safeLstat(destPlugin);
+      if (st) {
+        const broken = st.isSymbolicLink() && !fs.existsSync(destPlugin);
+        const real = !broken ? safeRealpath(destPlugin) : null;
+        const managed = !broken ? readManagedMarker(destPlugin) : null;
+        const isOurs =
+          broken ||
+          (real && normalizePathForCompare(real) === normalizePathForCompare(env.repoDir)) ||
+          (managed?.managedBy === "flow-kit");
+        if (isOurs) {
+          if (!dryRun) removeLinkOrManagedDir(destPlugin);
+          actions.push({ client: clientId, action: "REMOVE_PLUGIN", path: destPlugin });
+        }
+      }
+    } else {
+      for (const sk of FLOW_KIT_SKILLS) {
+        const destSkill = path.join(client.skillsDir, sk);
+        const st = safeLstat(destSkill);
+        if (!st) continue;
+        const broken = st.isSymbolicLink() && !fs.existsSync(destSkill);
+        const real = !broken ? safeRealpath(destSkill) : null;
+        const managed = !broken ? readManagedMarker(destSkill) : null;
+        const expected = path.join(env.repoDir, "skills", sk);
+        const isOurs =
+          broken ||
+          (real && normalizePathForCompare(real) === normalizePathForCompare(expected)) ||
+          (managed?.managedBy === "flow-kit");
+        if (isOurs) {
+          if (!dryRun) removeLinkOrManagedDir(destSkill);
+          actions.push({ client: clientId, skill: sk, action: "REMOVE_SKILL", path: destSkill });
+        }
+      }
+      if (client.rulesFile) {
+        const res = stripFencedBlock(client.rulesFile, dryRun);
+        if (res.changed) {
+          actions.push({ client: clientId, action: "STRIP_RULES_BLOCK", path: client.rulesFile });
+        }
+      }
+    }
+  }
+
+  if (opts.restoreBackups && fs.existsSync(env.backupRoot)) {
+    const batches = fs
+      .readdirSync(env.backupRoot, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort()
+      .reverse();
+    const chosenId = opts.backupId || batches[0];
+    if (chosenId) {
+      const manifestPath = path.join(env.backupRoot, chosenId, "backup-manifest.json");
+      const manifest = readJsonSafe(manifestPath);
+      if (manifest?.entries) {
+        for (const entry of manifest.entries) {
+          if (!targetAgents.includes(entry.client)) continue;
+          if (!fs.existsSync(entry.backupPath)) continue;
+          if (safeLstat(entry.originalPath)) {
+            actions.push({ client: entry.client, action: "RESTORE_SKIPPED_OCCUPIED", path: entry.originalPath });
+            continue;
+          }
+          if (!dryRun) {
+            fs.mkdirSync(path.dirname(entry.originalPath), { recursive: true });
+            try {
+              fs.renameSync(entry.backupPath, entry.originalPath);
+            } catch (err) {
+              if (err.code === "EXDEV") {
+                copyDirFiltered(entry.backupPath, entry.originalPath, new Set());
+                fs.rmSync(entry.backupPath, { recursive: true, force: true });
+              } else {
+                throw err;
+              }
+            }
+          }
+          actions.push({ client: entry.client, action: "RESTORE_BACKUP", path: entry.originalPath });
+        }
+      }
+    }
+  }
+
+  return { dryRun, actions };
+}
+
+export function runSyncUpstream(env, opts = {}) {
+  const dryRun = Boolean(opts.dryRun);
+  const profileName = opts.profile || "dev";
+  const profileSkills = UPSTREAM_PROFILES[profileName];
+  if (!profileSkills) {
+    throw new Error(`Unknown upstream profile "${profileName}". Options: ${Object.keys(UPSTREAM_PROFILES).join(", ")}`);
+  }
+
+  const projectConfig = parseFlowProjectConfig(env.workspaceDir);
+  const excludeList = opts.exclude
+    ? opts.exclude.split(",").map((s) => s.trim()).filter(Boolean)
+    : projectConfig?.excludeUpstream || [];
+  const excludeSet = new Set(excludeList);
+  const skillsToInstall = profileSkills.filter((s) => !excludeSet.has(s));
+
+  const targetAgents = resolveTargetAgents(env, opts.agents || "auto");
+  const doctor = runDoctor(env, { agents: targetAgents.join(","), workspaceDir: env.workspaceDir });
+
+  const skippedClients = [];
+  const installClients = [];
+  const shadowCleanups = [];
+  const batchId = timestampSlug();
+  const batchDir = path.join(env.backupRoot, batchId);
+
+  for (const clientId of targetAgents) {
+    const info = doctor.clients[clientId];
+    const hasNativePlugin =
+      info.upstreamCoverage === "NATIVE_PLUGIN" || info.upstreamCoverage === "DUPLICATED_PLUGIN_AND_LOOSE";
+
+    if (hasNativePlugin) {
+      skippedClients.push({
+        client: clientId,
+        reason: `Native mattpocock-skills plugin already active (${info.upstreamPluginSkillsCount} skills)`,
+      });
+
+      if (opts.cleanPluginShadows) {
+        const mpSet = new Set(UPSTREAM_PROFILES.full);
+        for (const s of listSkillEntries(env.clients[clientId].skillsDir)) {
+          if (mpSet.has(s.name) && !FLOW_KIT_SKILLS.includes(s.name)) {
+            if (dryRun) {
+              shadowCleanups.push({ client: clientId, action: "ARCHIVE_PLUGIN_SHADOW", path: s.path });
+            } else {
+              const res = archiveCollision(s.path, path.join(batchDir, clientId), {
+                batchDir,
+                client: clientId,
+                kind: "upstream-shadow",
+                name: s.name,
+              });
+              shadowCleanups.push({ client: clientId, action: "ARCHIVE_PLUGIN_SHADOW", ...res });
+            }
+          }
+        }
+      }
+    } else {
+      installClients.push(clientId);
+    }
+  }
+
+  const commands = [];
+  if (installClients.length > 0 && skillsToInstall.length > 0) {
+    const npxArgs = ["skills", "add", "mattpocock/skills", "-g", "-y", "-a", ...installClients, "-s", ...skillsToInstall];
+    commands.push({ cmd: "npx", args: ["-y", ...npxArgs] });
+    if (!dryRun) {
+      const res = spawnSync("npx", ["-y", ...npxArgs], {
+        stdio: "inherit",
+        shell: process.platform === "win32",
+      });
+      if (res.status !== 0) {
+        throw new Error(`npx skills exited with status ${res.status}`);
+      }
+    }
+  }
+
+  return {
+    dryRun,
+    profile: profileName,
+    excluded: [...excludeSet],
+    skillsCount: skillsToInstall.length,
+    skippedClients,
+    installClients,
+    shadowCleanups,
+    commands,
+  };
+}
+
+export function runInitProject(env, opts = {}) {
+  const workspaceDir = opts.workspaceDir || env.workspaceDir || process.cwd();
+  const targetDir = path.join(workspaceDir, ".agents");
+  const targetFile = path.join(targetDir, "flow-project.md");
+  const templateFile = path.join(env.repoDir, "templates", "flow-project.example.md");
+
+  if (fs.existsSync(targetFile) && !opts.force) {
+    throw new Error(`Project slot already exists: ${targetFile} (pass --force to overwrite)`);
+  }
+
+  const actions = [];
+  if (!opts.dryRun) {
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.copyFileSync(templateFile, targetFile);
+  }
+  actions.push({ action: "CREATE_FLOW_PROJECT", path: targetFile });
+
+  if (opts.withAgentsBlock) {
+    const agentsFile = path.join(workspaceDir, "AGENTS.md");
+    const pointerBlock = [
+      "## Flow Kit Workflow",
+      "",
+      "- Follow `flow-kit` adaptive routing (`polite-xqc` → `spec-lite`/`grill-me` → `tdd-lite`/`tdd` → `code-review-lite`/`code-review`).",
+      "- Project-specific tracker, verification gates, and high-risk paths live in `.agents/flow-project.md`.",
+    ].join("\n");
+    const res = upsertFencedBlock(agentsFile, pointerBlock, null, "workspace", Boolean(opts.dryRun));
+    actions.push({ action: res.changed ? "UPDATE_WORKSPACE_AGENTS" : "AGENTS_CURRENT", path: agentsFile });
+  }
+
+  return { dryRun: Boolean(opts.dryRun), workspaceDir, actions };
+}
+
+function parseCliArgs(argv) {
+  const args = [...argv];
+  if (args.length === 0 || args.includes("-h") || args.includes("--help")) {
+    return { command: "help", opts: {} };
+  }
+  const command = args.shift();
+  const opts = {
+    agents: "auto",
+    mode: "link",
+    antigravityMode: "auto",
+    dryRun: false,
+    json: false,
+    withGlobalRules: false,
+    pruneBrokenLinks: false,
+    restoreBackups: false,
+    cleanPluginShadows: false,
+    withAgentsBlock: false,
+    force: false,
+    profile: "dev",
+    exclude: null,
+    backupId: null,
+    workspaceDir: null,
+  };
+
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    switch (a) {
+      case "--agents":
+        opts.agents = args[++i];
+        break;
+      case "--mode":
+        opts.mode = args[++i];
+        break;
+      case "--antigravity-mode":
+        opts.antigravityMode = args[++i];
+        break;
+      case "--dry-run":
+        opts.dryRun = true;
+        break;
+      case "--json":
+        opts.json = true;
+        break;
+      case "--with-global-rules":
+        opts.withGlobalRules = true;
+        break;
+      case "--prune-broken-links":
+        opts.pruneBrokenLinks = true;
+        break;
+      case "--restore-backups":
+        opts.restoreBackups = true;
+        break;
+      case "--backup-id":
+        opts.backupId = args[++i];
+        break;
+      case "--profile":
+        opts.profile = args[++i];
+        break;
+      case "--exclude":
+        opts.exclude = args[++i];
+        break;
+      case "--clean-plugin-shadows":
+        opts.cleanPluginShadows = true;
+        break;
+      case "--workspace":
+        opts.workspaceDir = args[++i];
+        break;
+      case "--with-agents-block":
+        opts.withAgentsBlock = true;
+        break;
+      case "--force":
+        opts.force = true;
+        break;
+      default:
+        throw new Error(`Unknown flag: ${a}`);
+    }
+  }
+  return { command, opts };
+}
+
+function printHelp() {
+  console.log(`flow-kit — Modular AI Engineering Workflow Installer & Dirty-Workspace Doctor
+
+Usage:
+  flow-kit doctor [--workspace <dir>] [--agents auto|antigravity,codex,claude-code] [--json]
+  flow-kit install [--agents auto|...] [--mode link|copy] [--antigravity-mode auto|link|copy] [--with-global-rules] [--prune-broken-links] [--dry-run]
+  flow-kit uninstall [--agents auto|...] [--restore-backups] [--backup-id <id>] [--dry-run]
+  flow-kit sync-upstream [--profile lite|dev|full] [--agents auto|...] [--exclude <csv>] [--workspace <dir>] [--clean-plugin-shadows] [--dry-run]
+  flow-kit init-project [--workspace <dir>] [--with-agents-block] [--force] [--dry-run]
+`);
+}
+
+function printDoctorReport(report) {
+  console.log(`Flow Kit Doctor`);
+  console.log(`  Repo:      ${report.repoDir}`);
+  console.log(`  Home:      ${report.homeDir}`);
+  if (report.workspaceDir) {
+    console.log(`  Workspace: ${report.workspaceDir} ${report.projectConfig ? "(flow-project.md found)" : "(no flow-project.md)"}`);
+  }
+  console.log(`  Universal ~/.agents/skills: ${report.universalSkillsCount} entries`);
+  console.log("");
+
+  for (const c of Object.values(report.clients)) {
+    const tag = c.detected ? "detected" : "not-found";
+    console.log(`[${c.label}] (${tag}) flow-kit: ${c.flowKitStatus}${c.flowKitMode ? ` (${c.flowKitMode})` : ""}`);
+    console.log(`  Upstream mattpocock/skills: ${c.upstreamCoverage} (dev ${c.upstreamDevCoverage}, full ${c.upstreamFullCoverage})`);
+    if (c.flowKitCollisions.length > 0) {
+      console.log(`  Collisions (${c.flowKitCollisions.length}): ${c.flowKitCollisions.map((x) => `${x.name}[${x.reason}]`).join(", ")}`);
+    }
+    if (c.duplicateShadows.length > 0) {
+      console.log(`  Duplicate shadows (${c.duplicateShadows.length}): ${c.duplicateShadows.map((x) => x.name).join(", ")}`);
+    }
+    if (c.brokenLinks.length > 0) {
+      console.log(`  Broken links (${c.brokenLinks.length}): ${c.brokenLinks.map((x) => x.name).join(", ")}`);
+    }
+    if (c.wsOverrides.length > 0) {
+      console.log(`  Workspace overrides (${c.wsOverrides.length}): ${c.wsOverrides.map((x) => x.name).join(", ")}`);
+    }
+  }
+  console.log("");
+  console.log(
+    `Summary: collisions=${report.summary.collisions}, duplicateShadows=${report.summary.duplicateShadows}, brokenLinks=${report.summary.brokenLinks}, workspaceOverrides=${report.summary.workspaceOverrides}`
+  );
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  try {
+    const { command, opts } = parseCliArgs(process.argv.slice(2));
+    if (command === "help") {
+      printHelp();
+      process.exit(0);
+    }
+    const env = resolveEnvironment({ workspaceDir: opts.workspaceDir });
+    let result;
+    switch (command) {
+      case "doctor":
+        result = runDoctor(env, opts);
+        if (opts.json) {
+          console.log(JSON.stringify(result, null, 2));
+        } else {
+          printDoctorReport(result);
+        }
+        break;
+      case "install":
+        result = runInstall(env, opts);
+        console.log(JSON.stringify(result, null, 2));
+        break;
+      case "uninstall":
+        result = runUninstall(env, opts);
+        console.log(JSON.stringify(result, null, 2));
+        break;
+      case "sync-upstream":
+        result = runSyncUpstream(env, opts);
+        console.log(JSON.stringify(result, null, 2));
+        break;
+      case "init-project":
+        result = runInitProject(env, opts);
+        console.log(JSON.stringify(result, null, 2));
+        break;
+      default:
+        throw new Error(`Unknown command "${command}"`);
+    }
+  } catch (err) {
+    console.error(`Error: ${err.message}`);
+    process.exit(1);
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "flow-kit",
+  "displayName": "Flow Kit (Polite xQc + Matt Pocock Adaptive Workflow)",
+  "version": "0.1.0",
+  "description": "Plug-and-play adaptive AI engineering workflow: Polite xQc divergent framing, Lite/Full auto-routing for Matt Pocock skills, new-chat & model-tier checkpoints, and newcomer tour.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "带我用 3 分钟认识一下 flow-kit 工作流（flow-tour）",
+    "用 polite-xqc 帮我跳出当前代码框架重新审视这个问题，先不写代码",
+    "帮我判断当前任务该走轻量版还是完整版流程、用什么模型（flow-router）"
+  ]
+}

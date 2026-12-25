@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <!-- Interlocking modular bricks with adaptive routing arrow; ~12px margin baked in -->
+  <rect x="14" y="22" width="44" height="34" rx="8" fill="#0EA5A4" stroke="#0F172A" stroke-width="3"/>
+  <rect x="26" y="14" width="20" height="8" rx="4" fill="#14B8A6" stroke="#0F172A" stroke-width="3"/>
+  <rect x="14" y="68" width="44" height="38" rx="8" fill="#34D399" stroke="#0F172A" stroke-width="3"/>
+  <rect x="26" y="60" width="20" height="8" rx="4" fill="#6EE7B7" stroke="#0F172A" stroke-width="3"/>
+  <rect x="70" y="42" width="44" height="44" rx="10" fill="#F59E0B" stroke="#0F172A" stroke-width="3"/>
+  <path d="M58 39H76C83 39 86 42 86 49V56" stroke="#0F172A" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M58 87H76C83 87 86 84 86 77V72" stroke="#0F172A" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M84 64H101M101 64L94 57M101 64L94 71" stroke="#0F172A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
