@@ -13,7 +13,7 @@
 ## 快速上手（多机复用）
 
 ```bash
-git clone <your-flow-kit-repo-url> flow-kit
+git clone https://github.com/SodaCracker/flow-kit.git flow-kit
 cd flow-kit
 
 # 1. 先体检当前机器各客户端（只读）
