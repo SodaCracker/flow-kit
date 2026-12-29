@@ -59,6 +59,8 @@ Keep the main model and effort unless the user requests a change. Respect native
 
 Match the hardest unresolved decision to light (mechanical), balanced (routine engineering) or deep (high risk or contradictory evidence). Use [routing-matrix.md](references/routing-matrix.md) only to select a model for an already justified, authorized fresh agent, answer a model question or suggest a handoff. Never delegate just to switch models.
 
-Follow local handoff rules first. By default, recommend a handoff if the next step still cannot fit, stale context repeatedly misleads, or another model is materially needed. Otherwise keep working.
+Follow local handoff rules first. By default, recommend a handoff if the next step still cannot fit, the client shows <= 30% remaining with major work ahead, no reading is visible after a large investigation and the next phase still requires large investigation, implementation or verification, stale context repeatedly misleads, or another model is materially needed. Otherwise keep working.
 
-When a handoff is needed, pause at the next safe boundary before starting more work. Give the handoff card once in the final reply and end the turn. Resume in this chat only when the user explicitly asks to continue.
+For long writable tasks, update one handoff summary at key conclusions, permission changes or subphase boundaries; read-only tasks never write handoff files to disk and keep summaries in chat. When a handoff is needed, pause at the next safe boundary before starting more work. Give the handoff card once in the final reply and end the turn. Resume in this chat only when the user explicitly asks to continue.
+
+When resuming after a handoff or automatic compaction, re-verify the latest user instructions, authorization boundaries, repo/branch/worktree state and in-flight work against live state. Do not repeat writes or expand authorization from a summary.
