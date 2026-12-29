@@ -18,12 +18,15 @@ These are candidate families for a fresh context. Use only offered models and su
 
 Keep the current main model and effort throughout the chat, including retries and phase changes. A smaller remaining task alone never warrants a switch. More evidence, a stronger workflow or focused tests come first.
 
-After summarizing, check whether remaining context can hold the next step and its verification. If it still cannot, stale context causes repeated errors, or the work genuinely needs another model, suggest a new chat once at a safe boundary. Explain the gain against lost context. Keep the current model for a context-only handoff. Do not interrupt useful work or open a chat yourself. If the user stays, continue under current settings and state any verification gap.
+After summarizing, check whether remaining context can hold the next step and its verification. If it still cannot, stale context causes repeated errors, or the work genuinely needs another model, suggest a new chat once at a safe boundary. Finish only essential cleanup. Explain the reason, where work paused, any running tasks and remaining verification. Keep the current model and effort for a context-only handoff. Do not open a chat yourself.
+
+Give the card in the final reply and end the turn. Do not send it as a progress update or call tools after it. Resume in this chat only when the user explicitly asks to continue. Silence, a follow-up question alone and automatic context compaction do not resume the task.
 
 Use existing paths or a short summary. Preserve pending changes and permissions. Put the starter alone in a copyable block.
 
-🚦 **【阶段收口 · 建议新开对话】**
+🚦 **【阶段收口 · 建议现在换窗】**
 - **换窗原因**　<当前限制和预期收益>
+- **暂停位置**　<已完成的工作、仍在运行的任务和待验证项>。如需在原窗继续，请回复「继续」。
 - **新窗建议**　<客户端、已确认可用的模型和推理强度，或仅建议档位>
 - **新窗首句**
 

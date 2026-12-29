@@ -595,6 +595,11 @@ describe("flow-kit manifests, skills, and CLI", () => {
     assert.match(matrix, /once at a safe boundary/i);
     assert.match(matrix, /remaining context.*next step/i);
     assert.match(matrix, /pending changes and permissions/i);
+    for (const doc of [router, matrix]) {
+      assert.match(doc, /final reply and end the turn/i);
+      assert.match(doc, /resume in this chat only when the user explicitly asks/i);
+      assert.doesNotMatch(doc, /continue useful work unless asked to move|do not interrupt useful work/i);
+    }
   });
 
   it("21. batches known reads without expanding a single pstack question into more workflows", () => {
