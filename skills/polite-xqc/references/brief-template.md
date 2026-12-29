@@ -10,4 +10,4 @@
   1. <Failure mode 1 -> mitigation>
   2. <Failure mode 2 -> mitigation>
   3. <Failure mode 3 -> mitigation>
-- **Next Step**: Hand off to `grill-me` (multi-module / schema / ambiguous policy) or `spec-lite` (small scoped change).
+- **Next Step**: Stop if the user only requested a design. Otherwise choose the next unresolved step with `flow-router`.

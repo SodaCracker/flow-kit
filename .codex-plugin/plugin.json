@@ -1,7 +1,7 @@
 {
   "name": "flow-kit",
   "displayName": "Flow Kit",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Plug-and-play adaptive AI engineering workflow: Polite xQc divergent framing, Lite/Full auto-routing for Matt Pocock skills, new-chat & model-tier checkpoints, and newcomer tour.",
   "license": "MIT",
   "skills": "./skills/"

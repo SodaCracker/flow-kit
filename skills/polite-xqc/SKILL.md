@@ -1,6 +1,6 @@
 ---
 name: polite-xqc
-description: Divergent first-principles framing and context de-noising before grill-me or spec-lite. Use when direction is unclear, starting 0-to-1 design, hitting architecture/performance dead-ends, or tackling recurring mystery bugs.
+description: Compare design options when direction is unclear, starting from scratch or facing an architecture or performance bottleneck. Use diagnosing-bugs for recurring failures.
 ---
 
 # Polite xQc — Divergent Framing (No Code)
@@ -20,7 +20,7 @@ Break out of local-patch anchoring before converging. Accept messy, high-density
 3. **Pre-flight adversarial self-review**
    - Critique your recommended option from a skeptical staff engineer's angle: list and resolve **3 concrete failure modes** (edge cases, migration/compat, performance/blast radius) before presenting the final recommendation.
 
-4. **Hard stop before code — emit Direction Brief + Checkpoint Card**
+4. **Hard stop before code — emit Direction Brief**
    - **Output zero implementation code.**
-   - Format the chosen direction using [brief-template.md](./references/brief-template.md) (persist to `.scratch/brief-<slug>.md` or the project's doc path once the user picks a direction).
-   - End with the `🚦 阶段收口 · 换窗路标` card routing next to `grill-me` (`🧠 深度推理档`) or `spec-lite` / `tdd-lite` (`⚡ 主力工程档`).
+   - Format the chosen direction using [brief-template.md](./references/brief-template.md). For analysis only, return it in chat. Save it to `.scratch/brief-<slug>.md` or the project's doc path only when authorized.
+   - State the next skill from the brief. Keep this chat unless a handoff is warranted via `flow-router`.

@@ -5,7 +5,7 @@ description: Lightweight root-cause bug fix in a single pass. Use when the user 
 
 # Diagnosing Bugs (Lite)
 
-Fast, evidence-first debugging in a single context without heavy reproduction harnesses.
+For analysis-only requests, keep the investigation read-only and stop after reporting the cause, evidence and regression checks.
 
 ## Process
 
@@ -14,12 +14,10 @@ Fast, evidence-first debugging in a single context without heavy reproduction ha
    - Run at most **1** targeted probe command when static evidence leaves two plausible causes.
    - If temporary logs are unavoidable, tag every line with `[DEBUG-fix]` at the single separating boundary. Redact secrets as `<REDACTED>`.
 
-2. **Strict anti-thrashing escalation**
-   - **STOP immediately** and escalate to upstream `diagnosing-bugs` (emitting `🚦 阶段收口 · 换窗路标` with `🧠 深度推理档` if logs polluted context) whenever ANY occurs:
-     - Static + 1-probe evidence still leaves **≥ 3 competing hypotheses**.
-     - The bug is **flaky, timing-dependent, or a race condition**.
-     - **Your first fix attempt fails verification** (never guess patch #2 blindly).
-   - **Upstream Resolution**: Read `../../.vendor/_flat/diagnosing-bugs/SKILL.md` (fallback: `~/.flow-kit/vendor/flat/diagnosing-bugs/SKILL.md` or installed client skill path).
+2. **Escalate when evidence changes**
+   - At any step, if risk, scope or evidence changes, reassess via `flow-router`. Preserve existing permissions and evidence.
+   - For high risk, flaky or timing-dependent failures, unresolved competing causes or the first failed fix, start full `diagnosing-bugs` before another fix. Stay in this chat by default.
 
 3. **Fix and verify in one pass**
-   - Apply the minimal fix at the fault source, add a regression assertion at the nearest clean public seam, run verification once to confirm green, and remove all `[DEBUG-...]` lines.
+   - When authorized, apply the minimal fix at the fault source, add a regression assertion at the nearest clean public seam, run verification once to confirm green, and remove all `[DEBUG-...]` lines.
+   - After a verified fix, use `simplify-lite` only if there is concrete redundancy in the change. Rerun affected tests after any cleanup.

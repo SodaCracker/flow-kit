@@ -13,6 +13,7 @@ export const FLOW_KIT_SKILLS = [
   "polite-xqc",
   "spec-lite",
   "tdd-lite",
+  "simplify-lite",
   "diagnosing-bugs-lite",
   "code-review-lite",
   "flow-router",
@@ -1451,7 +1452,7 @@ export function runInitProject(env, opts = {}) {
     const pointerBlock = [
       "## Flow Kit Workflow",
       "",
-      "- Follow `flow-kit` adaptive routing (`polite-xqc` → `spec-lite`/`grill-me` → `tdd-lite`/`tdd` → `code-review-lite`/`code-review`).",
+      "- Use `flow-router` for mixed or risky tasks. Start reviews with `code-review-lite`. Use `simplify-lite` for local cleanup.",
       "- Project-specific tracker, verification gates, and high-risk paths live in `.agents/flow-project.md`.",
     ].join("\n");
     const res = upsertFencedBlock(agentsFile, pointerBlock, null, "workspace", Boolean(opts.dryRun));

@@ -45,6 +45,10 @@ function makeSkillDir(rootDir, name, content = null) {
   return dir;
 }
 
+function readSkill(name) {
+  return fs.readFileSync(path.join(REPO_DIR, "skills", name, "SKILL.md"), "utf8");
+}
+
 describe("flow-kit manifests, skills, and CLI", () => {
   let tmpHome;
   let tmpWorkspace;
@@ -63,7 +67,7 @@ describe("flow-kit manifests, skills, and CLI", () => {
     }
   });
 
-  it("1. validates plugin.json keys, frontmatter-free rules/AGENTS.md, logo, and all 7 skills", () => {
+  it("1. validates plugin.json keys, frontmatter-free rules/AGENTS.md, logo, and all skills", () => {
     const pluginJson = JSON.parse(fs.readFileSync(path.join(REPO_DIR, "plugin.json"), "utf8"));
     for (const key of Object.keys(pluginJson)) {
       assert.ok(VALID_ANTIGRAVITY_PLUGIN_KEYS.has(key), `Unexpected plugin.json key: ${key}`);
@@ -76,8 +80,11 @@ describe("flow-kit manifests, skills, and CLI", () => {
     const lineCount = rules.trimEnd().split(/\r?\n/).length;
     assert.ok(lineCount <= 25, `rules/AGENTS.md should be <= 25 lines, got ${lineCount}`);
 
+    const skillDirs = fs.readdirSync(path.join(REPO_DIR, "skills"), { withFileTypes: true })
+      .filter(entry => entry.isDirectory()).map(entry => entry.name);
+    assert.deepEqual([...FLOW_KIT_SKILLS].sort(), skillDirs.sort());
     for (const sk of FLOW_KIT_SKILLS) {
-      const skillMd = fs.readFileSync(path.join(REPO_DIR, "skills", sk, "SKILL.md"), "utf8");
+      const skillMd = readSkill(sk);
       assert.ok(skillMd.startsWith("---"), `${sk}/SKILL.md missing frontmatter`);
       assert.match(skillMd, new RegExp(`^name:\\s*${sk}\\s*$`, "m"));
       assert.match(skillMd, /^description:\s*.+/m);
@@ -141,6 +148,9 @@ describe("flow-kit manifests, skills, and CLI", () => {
     assert.ok(fs.existsSync(path.join(agSkills, "lark-im", "SKILL.md")));
     assert.ok(fs.existsSync(path.join(codexSkills, "unity-mcp-skill", "SKILL.md")));
     assert.ok(fs.existsSync(path.join(claudeSkills, "lark-base", "SKILL.md")));
+    for (const root of [codexSkills, claudeSkills]) {
+      assert.ok(fs.existsSync(path.join(root, "simplify-lite", "SKILL.md")));
+    }
 
     // Verify archived content preserved
     const archivedAgTdd = path.join(installRes.backupDir, "antigravity", "tdd-lite", "SKILL.md");
@@ -462,5 +472,138 @@ describe("flow-kit manifests, skills, and CLI", () => {
     const rules = fs.readFileSync(path.join(REPO_DIR, "rules", "AGENTS.md"), "utf8");
     assert.match(rules, /standalone ````text` fenced code block/);
     assert.match(rules, /never a `>` blockquote/);
+  });
+
+  it("13. maps each requested outcome to its own next step", () => {
+    const rows = readSkill("flow-router").split(/\r?\n/)
+      .filter(line => line.startsWith("| "))
+      .map(line => line.split("|").map(cell => cell.trim()));
+    const cases = [
+      [/mechanical edit/i, "Work directly"],
+      [/domain task/i, "Dedicated skill"],
+      [/open-ended design/i, "`polite-xqc`"],
+      [/small scope gap/i, "`spec-lite`"],
+      [/interview/i, "`grilling`"],
+      [/draft a specification/i, "`to-spec`"],
+      [/plan into tickets/i, "`to-tickets`"],
+      [/reproducible bug/i, "`diagnosing-bugs-lite`"],
+      [/flaky failure/i, "`diagnosing-bugs`"],
+      [/routine implementation/i, "`tdd-lite`"],
+      [/local simplification/i, "`simplify-lite`"],
+      [/existing spec/i, "`implement`"],
+      [/high-risk implementation/i, "`tdd`"],
+      [/current behavior/i, "`how`"],
+      [/historical rationale/i, "`why`"],
+      [/ownership/i, "`architect`"],
+      [/affected callers/i, "`blast-radius`"],
+      [/document content/i, "`lark-shared` + `lark-doc`"],
+      [/review/i, "`code-review-lite`"],
+    ];
+    for (const [task, expected] of cases) {
+      const matches = rows.filter(([, trigger]) => task.test(trigger));
+      assert.deepEqual(matches.map(([, , step]) => step), [expected], String(task));
+    }
+  });
+
+  it("14. reassesses late risks and escalates the first failed fix, not the expected red run", () => {
+    const router = readSkill("flow-router");
+    for (const risk of ["persistence", "concurrency", "shared contract", "project risk paths"]) {
+      assert.match(router, new RegExp(risk + ".*override diff size", "i"));
+      for (const name of ["code-review-lite", "tdd-lite"]) {
+        assert.match(readSkill(name), new RegExp(risk, "i"), name);
+      }
+    }
+    for (const name of FLOW_KIT_SKILLS.filter(name => name.endsWith("-lite"))) {
+      assert.match(readSkill(name), /risk.*`flow-router`/i, name);
+    }
+    assert.match(readSkill("tdd-lite"), /first failed green.*`diagnosing-bugs`/i);
+    assert.match(readSkill("tdd-lite"), /expected Red failure/i);
+    assert.doesNotMatch(readSkill("tdd-lite"), /fails twice/i);
+    assert.match(readSkill("diagnosing-bugs-lite"), /first failed fix.*`diagnosing-bugs`/i);
+  });
+
+  it("15. keeps analysis read-only and never infers permission from upstream steps", () => {
+    for (const doc of [readSkill("flow-router"), fs.readFileSync(path.join(REPO_DIR, "rules", "AGENTS.md"), "utf8")]) {
+      assert.match(doc, /analysis-only.*review-only.*read-only/i);
+      assert.match(doc, /commit.*publish.*external writes never grant authorization/i);
+    }
+    assert.doesNotMatch(readSkill("spec-lite"), /`to-spec`\s*→\s*`to-tickets`/);
+    assert.doesNotMatch(readSkill("tdd-lite"), /`implement-spec` if multi-ticket/);
+    assert.match(readSkill("diagnosing-bugs-lite"), /analysis-only.*read-only.*stop/i);
+  });
+
+  it("16. uses the same review scope for size, escalation and both review axes", () => {
+    const review = readSkill("code-review-lite");
+    assert.match(review, /full `code-review` for 200\+ changed lines.*more than three files.*multi-ticket release or high risk/i);
+    assert.match(review, /delegate only when authorized.*both axes independently here/i);
+    assert.match(review, /same scope.*both axes.*escalation/i);
+    assert.match(review, /`git diff <base>\.\.\.HEAD`/);
+    assert.match(review, /`svn status`.*`svn diff`/);
+    assert.doesNotMatch(review, /`git diff --stat`|> 3 modules/);
+    assert.match(readSkill("flow-router"), /review.*`code-review-lite`.*scope/i);
+  });
+
+  it("17. includes staged, unstaged and untracked work without mixing it into a branch review", () => {
+    const review = readSkill("code-review-lite");
+    const git = (...args) => {
+      const result = spawnSync("git", args, { cwd: tmpWorkspace, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
+    git("clone", "--quiet", "--local", "--no-hardlinks", REPO_DIR, ".");
+    fs.appendFileSync(path.join(tmpWorkspace, "README.md"), "\nstaged change\n");
+    git("add", "README.md");
+    fs.appendFileSync(path.join(tmpWorkspace, "package.json"), "\n");
+    fs.writeFileSync(path.join(tmpWorkspace, "new-task.md"), "new task\n");
+
+    assert.ok(review.includes("`git diff HEAD`"));
+    assert.ok(review.includes("`git ls-files --others --exclude-standard`"));
+    const diff = git("diff", "HEAD");
+    assert.match(diff, /diff --git a\/README.md /);
+    assert.match(diff, /diff --git a\/package.json /);
+    assert.equal(git("ls-files", "--others", "--exclude-standard").trim(), "new-task.md");
+    assert.equal(git("diff", "HEAD...HEAD"), "");
+  });
+
+  it("18. limits simplification to authorized work and verifies behavior after edits", () => {
+    const simplify = readSkill("simplify-lite");
+    assert.match(simplify, /read-only.*suggestions/i);
+    assert.match(simplify, /preserve.*comments.*why/i);
+    assert.match(simplify, /rerun.*tests/i);
+    for (const name of ["tdd-lite", "diagnosing-bugs-lite", "code-review-lite"]) {
+      assert.match(readSkill(name), /`simplify-lite`/, name);
+    }
+    assert.match(readSkill("code-review-lite"), /`simplify-lite`.*read-only/i);
+  });
+
+  it("19. routes reviews and mixed investigation questions before collecting evidence", () => {
+    const rules = fs.readFileSync(path.join(REPO_DIR, "rules", "AGENTS.md"), "utf8");
+    assert.match(rules, /review.*`code-review-lite`.*before/i);
+    for (const name of ["how", "why", "architect", "blast-radius"]) {
+      assert.ok(rules.includes("`" + name + "`"), name);
+    }
+    assert.match(readSkill("flow-router"), /`why`.*`blast-radius`.*reuse/i);
+    assert.match(readSkill("code-review-lite"), /supplied diff/i);
+  });
+
+  it("20. recommends a handoff only when the remaining work benefits", () => {
+    const router = readSkill("flow-router");
+    const matrix = fs.readFileSync(path.join(REPO_DIR, "skills/flow-router/references/routing-matrix.md"), "utf8");
+    assert.match(router, /remaining context.*next step/i);
+    assert.match(router, /never invent.*token/i);
+    assert.match(router, /turn counts.*never trigger/i);
+    assert.match(matrix, /once at a safe boundary/i);
+    assert.match(matrix, /remaining context.*next step/i);
+    assert.match(matrix, /pending changes and permissions/i);
+  });
+
+  it("21. batches known reads without expanding a single pstack question into more workflows", () => {
+    const rules = fs.readFileSync(path.join(REPO_DIR, "rules", "AGENTS.md"), "utf8");
+    for (const doc of [rules, readSkill("flow-router")]) {
+      assert.match(doc, /one call.*known.*skills/i);
+      assert.match(doc, /technical answers.*`unslop`.*editing/i);
+      assert.match(doc, /principle.*specific.*decision/i);
+    }
+    assert.match(rules, /one pstack question.*skip `flow-router`/i);
   });
 });

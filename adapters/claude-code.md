@@ -6,7 +6,5 @@
 | `AskUserQuestion` | Native `AskUserQuestion` tool. |
 | `/clear` | Native `/clear` after persisting brief/spec/handoff to disk and emitting Checkpoint Card. |
 | `/compact` | Native `/compact` or `handoff`. |
-| Parallel subagents | Native parallel `Agent` / subagent tool calls. |
-| Model Tier → `🧠 深度推理档` | `Opus` |
-| Model Tier → `⚡ 主力工程档` | `Sonnet` |
-| Model Tier → `🪶 极速轻量档` | `Haiku` |
+| Authorized delegation | Use available agent profiles and supported model aliases. |
+| Model selection | Keep the session stable. See [client tiers and handoff](../skills/flow-router/references/routing-matrix.md). |

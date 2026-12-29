@@ -1,32 +1,62 @@
 ---
 name: flow-router
-description: Workflow GPS, Lite-vs-Full complexity router, New-Chat detector, and Model-Tier recommender. Use when deciding which skill to run next, whether to open a new chat, or which model tier to select.
+description: Route mixed or risky tasks, combined history and impact questions, stalled work, model selection and context handoffs. 处理组合任务、风险升级和换窗时机。
 ---
 
-# Flow Router — Workflow GPS & Checkpoint Rules
+# Flow Router
 
-Route tasks cleanly across the adaptive pipeline:
-`[polite-xqc (optional)] → [spec-lite | grill-me + to-spec + to-tickets] → [tdd-lite | tdd + implement-spec] → [code-review-lite | code-review] → [Checkpoint Card / handoff]`
+Honor explicit requests, project rules and `.agents/flow-project.md` if present. Skip completed steps. Reassess when scope, risk or evidence changes.
 
-## 1. Quick Routing Rules
+Preserve the original goal, scope and permissions across skills. Keep analysis-only and review-only tasks read-only. Instructions to commit, publish or make external writes never grant authorization. Skip unauthorized steps and continue the permitted work.
 
-- **Unclear direction / 0→1 / architecture bottleneck / recurring mystery bug** → `polite-xqc` first (no code).
-- **Small scoped task** (≤ 2 files, no schema/contract change) → `spec-lite` → `tdd-lite` → `code-review-lite`.
-- **Complex / High-Risk task** (≥ 3 modules, schema/API change, money/auth/concurrency, or ≥ 200 LOC) → upstream `grill-me` → `to-spec` → `to-tickets` → `tdd` / `implement-spec` → `code-review` (resolve unlisted upstream skills from `../../.vendor/_flat/<skill>/SKILL.md` or `~/.flow-kit/vendor/flat/<skill>/SKILL.md`).
-- **Project overrides**: Check `.agents/flow-project.md` if present before routing.
+## Choose the work
 
-## 2. Five New-Chat Signals (`🚦 阶段收口 · 换窗路标`)
+Payment, auth, security, persistence, concurrency, idempotency, complex state machines, shared contracts, schema changes and project risk paths override diff size. Use full analysis for the affected step. Keep the project's VCS, history checks, tests and regression coverage.
 
-Recommend opening a new chat whenever ANY of these 5 signals triggers (stay in current window for small unambiguous single-slice runs):
-1. **Mode Switch**: Direction/Spec persisted to disk and shifting from divergent/alignment mode to deterministic coding.
-2. **Slice Closed**: One vertical ticket/slice is implemented, reviewed, and committed; moving to the next ticket.
-3. **Pivot / Failed Loop**: ≥ 2 failed hypotheses or a direction pivot polluted the context with dead-end logs.
-4. **Smart Zone Budget**: > ~15 files read or > ~15 turns elapsed in the current window.
-5. **Model Tier Switch (1 Chat = 1 Main Model)**: Moving between tiers (e.g., `⚡ → 🧠` after a failed debug/escalation, or `🧠 → ⚡` entering coding) requires persisting a brief/handoff and opening a new chat. Never manually switch the main model mid-conversation (it invalidates prompt cache and feeds noisy history to the new model). Exceptions: harness-native Plan/Execute handoff or fresh-context subagents.
+| Task | Next step |
+|---|---|
+| Direct answer or mechanical edit | Work directly |
+| Clear domain task | Dedicated skill |
+| Open-ended design | `polite-xqc` |
+| Small scope gap | `spec-lite` |
+| Design interview | `grilling` |
+| Draft a specification | `to-spec` |
+| Break a plan into tickets | `to-tickets` |
+| Low-risk reproducible bug with direct evidence | `diagnosing-bugs-lite` |
+| Flaky failure, competing causes, high-risk bug or first failed fix | `diagnosing-bugs` |
+| Routine implementation | `tdd-lite` |
+| Local simplification or redundant comments | `simplify-lite` |
+| Implement an existing spec or tickets | `implement` |
+| High-risk implementation | `tdd` |
+| Code review | `code-review-lite` |
+| Current behavior | `how` |
+| Historical rationale | `why` |
+| Architecture and ownership | `architect` |
+| Affected callers and contracts | `blast-radius` |
+| Feishu document content, including wiki links | `lark-shared` + `lark-doc` |
 
-## 3. Three Model Tiers & Checkpoint Card
+For every review, use `code-review-lite` to pin the scope and apply its escalation checks first. Carry that scope into full `code-review`, even if the upstream defaults differ.
 
-Consult [routing-matrix.md](./references/routing-matrix.md) for the exact client-to-model mapping (`Antigravity`, `Claude Code`, `Codex`) and copy-paste **Checkpoint Card** template:
-- `🧠 深度推理档` (Deep): `polite-xqc`, cross-module `grill-me` / `to-spec`, complex concurrency/money debugging, high-risk `code-review`.
-- `⚡ 主力工程档` (Balanced): deterministic slice coding (`tdd-lite` / `implement`), standard tests, `code-review-lite`.
-- `🪶 极速轻量档` (Fast): doc/KB sync, mechanical refactors, log triage, `flow-tour`.
+For history plus impact, read pstack `why` and `blast-radius` together and reuse evidence. Separate documented intent from inference and trace downstream effects.
+
+Treat pstack references as part of the current step. For short technical answers, use existing writing rules. Reserve `unslop` for editing, formal prose or explicit requests. Load a principle only for a specific design decision, such as parsing ownership or concurrent writers.
+
+After verified changes, check for local cleanup before review. Load `simplify-lite` only for concrete redundancy or requested simplification. Keep broader refactors separate.
+
+For other Feishu work, read `lark-shared` and the relevant skill once. Use `lark-wiki` for navigation, `lark-im` for messages, `lark-sheets` for spreadsheets and `lark-base` for multidimensional tables. Filter first, expand until evidence is sufficient. Follow identity and write safeguards.
+
+## Combine only for distinct needs
+
+Use one call for known required skills and references. Defer conditional reads until needed. Resolve missing facts first. Add a workflow only for a distinct deliverable or unresolved risk.
+
+Use active skills and respect exclusions. For missing Matt skills check `../../.vendor/_flat/<skill>/SKILL.md` or `~/.flow-kit/vendor/flat/<skill>/SKILL.md`. If an optional skill is absent, perform its checks directly and disclose the gap.
+
+## Context, model and handoff
+
+Filter long outputs locally. Reuse unchanged skill instructions and evidence. At a phase boundary, compare remaining context with the next step, including verification. Use client readings when available. Never invent a token count or infer free space from cumulative usage. Summarize stale material first. Preserve tests and acceptance checks.
+
+Keep the main model and effort unless the user requests a change. Respect native orchestration. File counts, turn counts and skill changes alone never trigger a handoff.
+
+Match the hardest unresolved decision to light (mechanical), balanced (routine engineering) or deep (high risk or contradictory evidence). Use [routing-matrix.md](references/routing-matrix.md) only to select a model for an already justified, authorized fresh agent, answer a model question or suggest a handoff. Never delegate just to switch models.
+
+If the next step still cannot fit, stale context repeatedly misleads, or another model is materially needed, use the handoff card once at a safe boundary. Otherwise stay here. Continue useful work unless asked to move.

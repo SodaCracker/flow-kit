@@ -10,7 +10,10 @@ Copy this file to `<repo>/.agents/flow-project.md` to bind project-specific trac
 ## Verification Gate
 - **Pre-commit / Pre-PR Command**: `pnpm test` (replace with e.g. `pnpm verify:changed`)
 
-## High-Risk Paths (Auto-Escalate to Full `tdd` + Dual-Subagent `code-review` + `🧠 深度推理档`)
+## High-Risk Paths
+
+Use `flow-router` for full analysis of the affected step. Keep existing permissions and model settings.
+
 - `payment/`
 - `auth/`
 - `sql/`
