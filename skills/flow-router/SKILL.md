@@ -1,6 +1,6 @@
 ---
 name: flow-router
-description: Route mixed or risky tasks, combined history and impact questions, stalled work, model selection and context handoffs. 处理组合任务、风险升级和换窗时机。
+description: Route mixed or risky tasks, history plus impact, stalled work, model selection, handoffs and named pstack methods or principles. 处理组合任务、风险升级、换窗时机和按需工程原则。
 ---
 
 # Flow Router
@@ -37,9 +37,11 @@ Payment, auth, security, persistence, concurrency, idempotency, complex state ma
 
 For every review, use `code-review-lite` to pin the scope and apply its escalation checks first. Carry that scope into full `code-review`, even if the upstream defaults differ.
 
-For history plus impact, read pstack `why` and `blast-radius` together and reuse evidence. Separate documented intent from inference and trace downstream effects.
+Use Flow Kit's bundled `how`, `why`, `architect`, `blast-radius` and `unslop` directly. For history plus impact, read `why` and `blast-radius` together and reuse evidence. Separate documented intent from inference and trace downstream effects.
 
-Treat pstack references as part of the current step. For short technical answers, use existing writing rules. Reserve `unslop` for editing, formal prose or explicit requests. Load a principle only for a specific design decision, such as parsing ownership or concurrent writers.
+For short technical answers, use existing writing rules. Reserve `unslop` for editing, formal prose or explicit requests. Load a [principle](references/principles.md) only for a specific design decision or a named `principle-*` request. For pstack teaching, recall, plain language, technical writing, TypeScript, arena, benchmarks or reusable verification, use the matching section of [pstack methods](references/pstack.md) within the current step. Keep existing Lite and Matt routes for implementation, diagnosis and review.
+
+For a multi-step change, define one observable check per unit. Reuse checks already run. Before retiring an old path, verify the new path with real consumers and check for remaining dependencies. If repeated fixes fail the same check, test their shared premise before another change.
 
 After verified changes, check for local cleanup before review. Load `simplify-lite` only for concrete redundancy or requested simplification. Keep broader refactors separate.
 

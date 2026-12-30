@@ -611,4 +611,39 @@ describe("flow-kit manifests, skills, and CLI", () => {
     }
     assert.match(rules, /one pstack question.*skip `flow-router`/i);
   });
+
+  it("22. installs the pstack entry points and references offline without another plugin", () => {
+    const env = resolveEnvironment({ homeDir: tmpHome, repoDir: REPO_DIR });
+    const { skillsDir } = env.clients.codex;
+    runInstall(env, { agents: "codex", mode: "copy", noVendor: true, withGlobalRules: true });
+    const rules = fs.readFileSync(env.clients.codex.rulesFile, "utf8");
+    for (const name of ["how", "why", "architect", "blast-radius", "unslop"]) {
+      assert.ok(rules.includes("`" + name + "`"));
+      const file = path.join(skillsDir, name, "SKILL.md");
+      assert.ok(fs.existsSync(file), name);
+      assert.equal(fs.readFileSync(file, "utf8"), readSkill(name));
+    }
+    const refs = path.join(skillsDir, "flow-router", "references");
+    for (const name of ["principles.md", "pstack.md", "pstack-LICENSE"]) {
+      assert.ok(fs.existsSync(path.join(refs, name)), name);
+    }
+    runUninstall(env, { agents: "codex" });
+    for (const name of FLOW_KIT_SKILLS) assert.ok(!fs.existsSync(path.join(skillsDir, name)), name);
+  });
+
+  it("23. keeps direct investigations scoped and distinguishes impact analysis from runtime proof", () => {
+    for (const name of ["how", "why", "architect", "blast-radius"]) {
+      const doc = readSkill(name);
+      assert.match(doc, /read-only/i, name);
+      assert.doesNotMatch(doc, /\.cursor\/|pstack-plugin|FetchUpstream|disable-model-invocation/i);
+    }
+    assert.match(readSkill("how"), /entry point.*state/i);
+    assert.match(readSkill("why"), /inference.*unknown/i);
+    assert.match(readSkill("architect"), /two.*designs/i);
+    const impact = readSkill("blast-radius");
+    assert.match(impact, /analysis.only.*review.only.*read-only/i);
+    assert.match(impact, /authorized.*run.*real code/i);
+    assert.match(impact, /unverified/i);
+    assert.match(readSkill("flow-router"), /references\/principles\.md/);
+  });
 });

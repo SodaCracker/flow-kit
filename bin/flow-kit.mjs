@@ -18,6 +18,11 @@ export const FLOW_KIT_SKILLS = [
   "code-review-lite",
   "flow-router",
   "flow-tour",
+  "how",
+  "why",
+  "architect",
+  "blast-radius",
+  "unslop",
 ];
 
 export const UPSTREAM_PROFILES = {

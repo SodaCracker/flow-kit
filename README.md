@@ -22,7 +22,7 @@ node bin/flow-kit.mjs doctor
 # 2. 预览安装动作（不改动任何文件）
 node bin/flow-kit.mjs install --dry-run
 
-# 3. 安装 8 个技能并浅克隆上游。离线安装可加 --offline
+# 3. 安装 13 个技能并浅克隆 Matt 上游。离线安装可加 --offline
 node bin/flow-kit.mjs install
 ```
 
@@ -52,7 +52,7 @@ node bin/flow-kit.mjs init-project --workspace /path/to/your-repo
 
 ---
 
-## 8 个技能速查
+## 8 个工作流技能
 
 | 积木 | 定位 | 何时触发 |
 |---|---|---|
@@ -67,11 +67,23 @@ node bin/flow-kit.mjs init-project --workspace /path/to/your-repo
 
 审查工作区时包含已暂存、未暂存和任务相关的未跟踪文件。审查分支时按指定基线比较。新增与删除合计 ≥ 200 行、超过 3 个文件、高风险或多工单发布时，沿用同一范围升级到完整审查。仅在获准时派生代理，否则在当前会话分别检查规范和需求。
 
-分析工程时，按问题选用 pstack 的 `how`（运行流程）、`why`（历史原因）、`architect`（职责边界）和 `blast-radius`（影响范围）。同时问历史和影响时，两个技能复用同一份证据。
-
-单个明确、低风险的 pstack 问题直接使用对应技能。一次读取已确定需要的说明，条件未满足的引用按需补读。技术短答沿用已有写作规则。正式文稿、润色任务或用户点名时才加载 `unslop`。设计原则按具体决策选用。
-
 减负只处理本次授权范围。保留解释约束的注释、公开文档和必要校验。只审查时给出建议。改动代码后重新验证。
+
+## 5 个内置 pstack 技能
+
+Flow Kit 根据 Lauren Tan 的 [Cursor 官方 pstack 0.15.51](https://github.com/cursor/plugins/tree/af458a9b16b38f5777f6961c27cd628910380dfa/pstack) 改写以下技能，随仓库分发，遵循[原项目 MIT 许可](skills/flow-router/references/pstack-LICENSE)。离线安装即可使用。更新基线时核对官方变更和本机授权规则。`flow-kit update` 对 Matt 上游的更新不会改变此基线。
+
+| 入口 | 交付内容 |
+|---|---|
+| [how](skills/how/SKILL.md) | 从实际入口追踪状态变化和可见结果 |
+| [why](skills/why/SKILL.md) | 从 Git 或 SVN 历史和相关记录区分动机、推断和未知项 |
+| [architect](skills/architect/SKILL.md) | 划分职责，按相同场景比较候选方案 |
+| [blast-radius](skills/blast-radius/SKILL.md) | 追踪下游风险。只读时标明未验证项，获准实施或验证时用真实代码检验关键假设 |
+| [unslop](skills/unslop/SKILL.md) | 润色或撰写正式文稿，保留原意和术语。技术短答沿用现有规则 |
+
+单项明确、低风险的问题直接使用对应技能。同时问历史和影响时，一次读取 `flow-router`、`why` 和 `blast-radius`，复用同一份证据。[工程原则](skills/flow-router/references/principles.md)和[其他方法](skills/flow-router/references/pstack.md)按需读取。调度、选模、派生代理和换窗沿用现有规则。
+
+旧安装执行 `node bin/flow-kit.mjs install --offline` 补齐入口。用 `doctor` 确认安装状态，再在客户端移除同名外部插件。安装器不会自动卸载第三方插件。
 
 ---
 
