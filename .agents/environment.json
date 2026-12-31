@@ -1,0 +1,3 @@
+{
+  "install": "node bin/flow-kit.mjs install"
+}
