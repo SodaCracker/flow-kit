@@ -22,9 +22,15 @@ function installation(t, base = "v0.1.3", cloneArgs = []) {
     assert.equal(result.status, 0, result.stderr || result.error?.message);
     return result.stdout.trim();
   }
-  ok(run("git", ["clone", "--quiet", "--local", "--no-hardlinks", ...cloneArgs, root, repo], tmp));
-  const git = (...args) => ok(run("git", args));
   const revision = ok(run("git", ["rev-parse", base + "^{commit}"], root));
+  const git = (...args) => ok(run("git", args));
+  if (cloneArgs.includes("--depth=1")) {
+    ok(run("git", ["init", "-q", repo], tmp));
+    git("remote", "add", "origin", root);
+    git("fetch", "--depth=1", "--no-tags", "origin", revision);
+  } else {
+    ok(run("git", ["clone", "--quiet", "--local", "--no-hardlinks", ...cloneArgs, root, repo], tmp));
+  }
   git("checkout", "-q", "-B", "installed", revision);
   const install = (...args) => ok(run(process.execPath, ["bin/flow-kit.mjs", "install", "--no-vendor", "--json", ...args]));
   const invoke = (command, ...args) => command === "install"
@@ -365,4 +371,111 @@ it("does not replace working copies from a sparse Flow Kit checkout with missing
   fail(/sparse|installation source/i, "upgrade", "--force", "--dry-run", ...offline);
   fail(/sparse|installation source/i, "upgrade", "--force", ...offline);
   assert.deepEqual(fs.readFileSync(file), original);
+});
+
+// The CI change after v0.2.1 kept package.json at 0.2.1.
+const afterRelease = "6ca7cfaff3dea8c668878eed70534a8e22468d76";
+const sameVersion = ["upgrade", "--to", "v0.2.1", "--no-vendor"];
+
+it("keeps the branch and reinstalls its current sources when HEAD includes the same release", t => {
+  const { repo, home, git, install, flow } = installation(t, afterRelease);
+  install("--agents", "antigravity", "--mode", "copy");
+  const config = ".github/workflows/ci.yml";
+  const copy = path.join(home, ".gemini/config/plugins/flow-kit", config);
+  fs.writeFileSync(copy, "edited copy");
+  for (const flags of [["--dry-run"], [], ["--offline"]]) {
+    const result = flow(...sameVersion, ...flags);
+    assert.equal(result.status, "CURRENT");
+    assert.deepEqual(result.actions, []);
+    assert.deepEqual(result.source.after, { revision: afterRelease, branch: "installed" });
+    assert.equal(fs.readFileSync(copy, "utf8"), "edited copy");
+  }
+  const preview = flow(...sameVersion, "--force", "--dry-run");
+  assert.equal(preview.source.after.revision, afterRelease);
+  assert.equal(fs.readFileSync(copy, "utf8"), "edited copy");
+  const result = flow(...sameVersion, "--force", "--offline");
+  assert.equal(result.status, "REINSTALLED");
+  assert.deepEqual(result.source.before, result.source.after);
+  assert.equal(fs.readFileSync(copy, "utf8"), fs.readFileSync(path.join(repo, config), "utf8"));
+  assert.match(fs.readFileSync(copy, "utf8"), /actions\/checkout@v6/);
+  assert.equal(git("branch", "--show-current"), "installed");
+  assert.equal(git("rev-parse", "HEAD"), afterRelease);
+  assert.equal(git("status", "--porcelain"), "");
+});
+
+it("plans forced skills from HEAD even when the contained release has fewer entries", t => {
+  const { home, git, install, flow } = installation(t, "87ba321");
+  install("--agents", "codex", "--mode", "copy");
+  const args = ["upgrade", "--offline", "--no-vendor", "--to", "v0.1.3", "--force"];
+  const file = path.join(home, ".codex/skills/why/SKILL.md");
+  fs.writeFileSync(file, "edited");
+  const preview = flow(...args, "--dry-run");
+  assert.ok(preview.actions.some(a => a.skill === "why" && a.action === "INSTALL_SKILL"));
+  assert.equal(flow(...args).status, "REINSTALLED");
+  assert.equal(fs.readFileSync(file, "utf8").trim().replaceAll("\r\n", "\n"), git("show", "HEAD:skills/why/SKILL.md"));
+  assert.equal(git("branch", "--show-current"), "installed");
+});
+
+it("rejects a fork and a tag with the wrong package version even with force", t => {
+  const { git, fail, home } = installation(t, "87ba321");
+  const before = git("rev-parse", "HEAD");
+  // Use existing objects in this isolated clone to model a fork before v0.1.3.
+  git("replace", "961b6a9", "v0.1.3^");
+  assert.equal(git("merge-base", "HEAD", "v0.1.3"), git("rev-parse", "v0.1.2^{commit}"));
+  const args = ["upgrade", "--offline", "--no-vendor", "--force", "--to"];
+  fail(/diverged|not contain/i, ...args, "v0.1.3");
+  git("replace", "v0.2.1^{commit}", "v0.2.0^{commit}");
+  fail(/Unexpected Flow Kit release/, ...args, "v0.2.1");
+  assert.equal(git("rev-parse", "HEAD"), before);
+  assert.deepEqual(fs.readdirSync(home), []);
+});
+
+it("verifies a shallow checkout online without changing its history in preview, and fails closed offline", t => {
+  const { repo, git, home, fail, flow } = installation(t, "87ba321", ["--depth=1"]);
+  const args = ["upgrade", "--to", "v0.1.3", "--no-vendor"];
+  const before = git("rev-parse", "HEAD");
+  const boundary = path.join(repo, ".git/shallow");
+  const shallow = fs.readFileSync(boundary);
+  assert.equal(git("tag", "--list"), "");
+  fail(/tag/i, ...args, "--offline");
+  const preview = flow(...args, "--dry-run");
+  assert.equal(preview.status, "CURRENT");
+  assert.equal(git("tag", "--list"), "");
+  assert.deepEqual(fs.readFileSync(boundary), shallow);
+  git("fetch", "--depth=1", "origin", "tag", "v0.1.3");
+  fail(/shallow|history/i, ...args, "--offline", "--force");
+  assert.equal(flow(...args).status, "CURRENT");
+  assert.equal(git("branch", "--show-current"), "installed");
+  assert.equal(git("rev-parse", "HEAD"), before);
+  assert.deepEqual(fs.readdirSync(home), []);
+});
+
+it("recognizes a direct release parent in a shallow checkout with the tag cached offline", t => {
+  const { git, flow } = installation(t, afterRelease, ["--depth=1"]);
+  git("fetch", "--depth=1", "origin", "tag", "v0.2.1");
+  git("remote", "remove", "origin");
+  assert.equal(flow(...sameVersion, "--offline").status, "CURRENT");
+  assert.equal(git("rev-parse", "HEAD"), afterRelease);
+});
+
+it("does not switch to a newer release on a different line of history", t => {
+  const { git, fail } = installation(t, "v0.1.3");
+  git("replace", "961b6a9", "v0.1.3^");
+  fail(/diverged|not contain/i, "upgrade", ...offline, "--dry-run");
+  fail(/diverged|not contain/i, "upgrade", ...offline);
+  assert.equal(git("branch", "--show-current"), "installed");
+});
+
+it("upgrades a shallow older release and leaves its checkout unchanged in preview", t => {
+  const { git, flow, install } = installation(t, "v0.2.0", ["--depth=1"]);
+  install("--agents", "codex");
+  const before = git("rev-parse", "HEAD");
+  const preview = flow(...sameVersion, "--dry-run");
+  assert.equal(preview.status, "PREVIEW");
+  assert.equal(git("rev-parse", "HEAD"), before);
+  assert.equal(git("tag", "--list"), "");
+  assert.equal(flow(...sameVersion).status, "UPGRADED");
+  assert.equal(git("rev-parse", "HEAD"), git("rev-parse", "v0.2.1^{commit}"));
+  assert.equal(git("branch", "--show-current"), "");
+  assert.equal(flow(...sameVersion, "--offline").status, "CURRENT");
 });

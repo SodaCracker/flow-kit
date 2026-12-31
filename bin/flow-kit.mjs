@@ -1075,12 +1075,18 @@ export function ensureUpstreamVendor(env, opts = {}, id = "matt") {
   }
 }
 
-function git(args, offline = false) {
+function runGit(args, offline) {
   const res = spawnSync("git", args, {
     encoding: "utf8", timeout: 60000,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...(offline && { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" }) },
   });
-  if (res.error || res.status !== 0) throw new Error((res.stderr || res.error?.message || "Git failed").trim());
+  if (res.error) throw res.error;
+  return res;
+}
+
+function git(args, offline = false) {
+  const res = runGit(args, offline);
+  if (res.status !== 0) throw new Error((res.stderr || "Git failed").trim());
   return res.stdout.trim();
 }
 
@@ -1176,6 +1182,27 @@ function releaseTags(output) {
   return tags;
 }
 
+function verifyHistory(repo, ancestor, tip, offline) {
+  const contains = dir => runGit(["-C", dir, "merge-base", "--is-ancestor", ancestor, tip], true).status === 0;
+  if (ancestor === tip || contains(repo)) return;
+  const local = (...args) => git(["-C", repo, ...args], true);
+  if (local("rev-parse", "--is-shallow-repository") === "true") {
+    // A shallow boundary hides the direct parent from merge-base, but not from the commit header.
+    const header = local("cat-file", "-p", tip).split("\n\n", 1)[0];
+    if (header.split("\n").includes("parent " + ancestor)) return;
+    if (offline) throw new Error("Insufficient shallow history. Retry online or deepen the checkout.");
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "flow-kit-history-"));
+    try {
+      git(["init", "--bare", temp], true);
+      git(["-C", temp, "fetch", "--no-tags", "--filter=tree:0", "--", local("remote", "get-url", "origin"), tip]);
+      if (contains(temp)) return;
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  }
+  throw new Error("Cannot verify upgrade: histories diverged or the expected commit is missing.");
+}
+
 export function runUpgrade(env, opts = {}) {
   const repo = env.repoDir;
   if (process.env.GIT_DIR || process.env.GIT_WORK_TREE || process.env.GIT_INDEX_FILE) {
@@ -1196,15 +1223,17 @@ export function runUpgrade(env, opts = {}) {
   const tags = opts.offline ? cached : releaseTags(git(["-C", repo, "ls-remote", "--tags", "--refs", "origin"]));
   const compare = (a, b) => a.localeCompare(b, "en", { numeric: true });
   const tag = opts.to || [...tags.keys()].sort(compare).at(-1);
-  if (!tags.has(tag)) throw new Error("Expected an available stable release tag");
+  if (!tags.has(tag)) throw new Error(opts.offline ? "Missing local release tag. Retry online." : "Expected an available stable release tag");
   if (compare(tag, "v" + current.version) < 0) throw new Error("Refusing to downgrade to " + tag);
 
   const ref = "refs/tags/" + tag;
+  const changed = tag !== "v" + current.version;
   let temp;
   try {
     if (!cached.has(tag) && opts.dryRun) {
       temp = fs.mkdtempSync(path.join(os.tmpdir(), "flow-kit-"));
-      git(["-C", repo, "clone", "--no-local", "--no-checkout", "--depth", "1", "--branch", tag,
+      const history = changed ? ["--single-branch"] : ["--depth", "1"];
+      git(["-C", repo, "clone", "--no-local", "--no-checkout", ...history, "--branch", tag,
         "--", local("remote", "get-url", "origin"), temp]);
     } else if (!cached.has(tag)) {
       git(["-C", repo, "fetch", "--no-tags", "--no-write-fetch-head", "origin", ref + ":" + ref]);
@@ -1213,13 +1242,15 @@ export function runUpgrade(env, opts = {}) {
     if (read("rev-parse", "--verify", ref) !== tags.get(tag)) throw new Error("Release tag mismatch: " + tag);
     const revision = read("rev-parse", "--verify", ref + "^{commit}");
     const pkg = JSON.parse(read("show", revision + ":package.json"));
-    const changed = revision !== before.revision;
-    if (pkg.name !== current.name || "v" + pkg.version !== tag || (changed && current.version === pkg.version)) {
+    if (pkg.name !== current.name || "v" + pkg.version !== tag) {
       throw new Error("Unexpected Flow Kit release: " + tag);
     }
+    if (changed) verifyHistory(temp || repo, before.revision, revision, opts.offline);
+    else verifyHistory(repo, revision, before.revision, opts.offline);
     const source = { tag, before, after: changed ? { revision, branch: "" } : before };
     if (!changed && !opts.force) return { source, dryRun: !!opts.dryRun, status: "CURRENT", actions: [] };
-    const files = new Set(read("ls-tree", "-rl", revision).split("\n")
+    const readSource = changed ? read : local;
+    const files = new Set(readSource("ls-tree", "-rl", source.after.revision).split("\n")
       .filter(line => /^100\d+ blob [a-f0-9]+\s+[1-9]\d*\t/.test(line))
       .map(line => line.split("\t")[1]));
     checkSources(FLOW_KIT_SKILLS, file => files.has(file));
@@ -1230,11 +1261,9 @@ export function runUpgrade(env, opts = {}) {
       throw new Error("No managed clients found. Use install --force --agents <client> to rebuild missing entries.");
     }
     if (opts.dryRun) return { ...preview, source, status: "PREVIEW" };
-    if (changed) {
-      if (local("rev-parse", ref + "^{commit}") !== revision || local("rev-parse", "HEAD") !== before.revision ||
-          local("status", "--porcelain", "-uall")) throw new Error("Checkout or tag changed during upgrade");
-      local("checkout", "--detach", "--no-overwrite-ignore", revision);
-    }
+    if (local("rev-parse", ref) !== tags.get(tag) || local("rev-parse", "HEAD") !== before.revision ||
+        local("status", "--porcelain", "-uall")) throw new Error("Checkout or tag changed during upgrade");
+    if (changed) local("checkout", "--detach", "--no-overwrite-ignore", revision);
     const result = runInstall(env, options);
     const partial = Object.values(result.vendors || {}).some(v => v.warning);
     return { ...result, source, status: partial ? "PARTIAL" : changed ? "UPGRADED" : "REINSTALLED" };
