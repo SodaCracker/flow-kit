@@ -1,12 +1,12 @@
 {
   "name": "flow-kit",
-  "displayName": "Flow Kit (Polite xQc + Matt Pocock Adaptive Workflow)",
-  "version": "0.1.3",
-  "description": "Plug-and-play adaptive AI engineering workflow: Polite xQc divergent framing, Lite/Full auto-routing for Matt Pocock skills, new-chat & model-tier checkpoints, and newcomer tour.",
+  "displayName": "Flow Kit (Matt Pocock + Cursor pstack)",
+  "version": "0.2.0",
+  "description": "Flow Kit selects Lite, Matt Pocock or Cursor pstack skills for coding, debugging and review. It preserves project rules and permissions across handoffs.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "带我用 3 分钟认识一下 flow-kit 工作流（flow-tour）",
-    "用 polite-xqc 帮我跳出当前代码框架重新审视这个问题，先不写代码",
-    "帮我判断当前任务该走轻量版还是完整版流程、用什么模型（flow-router）"
+    "用 flow-tour 演示一次从排查到验证的流程",
+    "用 polite-xqc 比较两种方案，先不写代码",
+    "用 flow-router 判断这项任务适合哪个技能，说明原因"
   ]
 }

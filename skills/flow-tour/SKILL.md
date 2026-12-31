@@ -1,25 +1,26 @@
 ---
 name: flow-tour
-description: Interactive 3-minute onboarding tour and read-only sandbox walkthrough for newcomers learning the flow-kit workflow, Lite-vs-Full routing, new-chat signals, and model tiers.
+description: Introduce Flow Kit with a three-minute tour, a read-only example or an installation check. Explain when to use Lite skills, switch models or start a new chat.
 ---
 
-# Flow Tour — 3-Minute Interactive Onboarding
+# Flow Tour
 
-Help newcomers understand and immediately use `flow-kit` without jargon or risk to real files. Keep explanations concrete, concise, and tailored to the user's role.
+Choose the section that matches the request. Use examples from the user's work.
 
-## Three Modes (Pick Based on User Intent)
+## Quick tour / 速览
 
-### Mode 1: 3-Minute Quick Overview (`速览`)
-1. Identify or ask the user's role (`开发` / `产品·设计` / `运营·测试`).
-2. Use `flow-router` to show how a task selects only the needed steps. Contrast a direct edit, routine Lite work and a high-risk task.
-3. Give **3 copy-paste starter prompts** for their daily work and explain how to read the `🚦 阶段收口 · 换窗路标` card (when to open a new chat + which of the 3 model tiers to pick).
+1. Ask about the user's role if it is unclear.
+2. Use `flow-router` to show how a direct edit, a routine task and a high-risk task differ.
+3. Give three prompts the user can reuse. Explain when the Checkpoint Card recommends a new chat and how to choose a model.
 
-### Mode 2: Read-Only Sandbox Walkthrough (`沙盒带练`)
-- Invite the user to drop any 1-sentence real problem or messy voice note.
-- Run a **strictly read-only** 3-step live simulation (make **zero** file edits and **zero** external writes):
-  1. `[导览旁白]` Explain why we start with `polite-xqc` (or skip straight to `spec-lite` if already clear), and produce a 5-line mini-brief.
-  2. `[导览旁白]` Run a 2-question `spec-lite` alignment simulation.
-  3. `[导览旁白]` Explain the next step in this chat. Show a sample handoff only if `flow-router` recommends one.
+## Read-only example / 只读演示
 
-### Mode 3: Environment Checkup (`环境体检`)
-- Run or guide `node bin/flow-kit.mjs doctor` (read-only) to inspect installed `flow-kit` bricks, `mattpocock/skills` upstream coverage, and any colliding/shadowed skills across Antigravity, Codex, and Claude Code.
+Ask for a short description of a real problem. A voice note is fine. Keep the exercise in chat. Do not edit files or write to external services.
+
+1. For an open design question, use `polite-xqc` to draft a five-line brief. If the goal is clear, go straight to the next step.
+2. Show how `spec-lite` would clarify the task with two questions.
+3. Explain what to do next. Show a sample handoff only if `flow-router` recommends one.
+
+## Installation check / 环境检查
+
+Run `node bin/flow-kit.mjs doctor` or show the user how to run it. Report the installed skills, Matt and pstack revisions, index status and any skill conflicts in Antigravity, Codex and Claude Code. Keep the check read-only.

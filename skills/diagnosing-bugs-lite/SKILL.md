@@ -1,6 +1,6 @@
 ---
 name: diagnosing-bugs-lite
-description: Lightweight root-cause bug fix in a single pass. Use when the user asks to debug or fix a bug, error, failing test, or regression.
+description: One pass for low-risk reproducible bugs with direct evidence. For high risk, flaky timing, competing causes or a failed fix, go directly to diagnosing-bugs.
 ---
 
 # Diagnosing Bugs (Lite)

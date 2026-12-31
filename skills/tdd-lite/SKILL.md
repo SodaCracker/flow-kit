@@ -1,6 +1,6 @@
 ---
 name: tdd-lite
-description: Coarse-grained test-first workflow (one batch red run, one batch green run). Use when implementing features or fixes test-first on standard slices.
+description: Batch red and green runs for low-risk test-first work only. For high risk including payments, concurrency or idempotency, go directly to tdd.
 ---
 
 # TDD (Lite)

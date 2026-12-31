@@ -1,33 +1,30 @@
 ---
 name: flow-router
-description: Route mixed or risky tasks, history plus impact, stalled work, model selection, handoffs and named pstack methods or principles. 处理组合任务、风险升级、换窗时机和按需工程原则。
+description: Route ambiguous, mixed or stalled work, collaborative plans, history plus impact, model selection and handoffs. Clear single high-risk implementations use `tdd` directly. Complex diagnosis uses `diagnosing-bugs` directly. 组合任务、协作规划、选模型和换窗。
 ---
 
 # Flow Router
 
-Honor explicit requests, project rules and `.agents/flow-project.md` if present. Skip completed steps. Reassess when scope, risk or evidence changes.
+Honor the user's workflow, project rules and `.agents/flow-project.md`. Preserve goals, scope and permissions. Keep analysis-only and review-only tasks read-only. Skill steps to commit, publish or make external writes never grant authorization.
 
-Preserve the original goal, scope and permissions across skills. Keep analysis-only and review-only tasks read-only. Instructions to commit, publish or make external writes never grant authorization. Skip unauthorized steps and continue the permitted work.
-
-## Choose the work
-
-Payment, auth, security, persistence, concurrency, idempotency, complex state machines, shared contracts, schema changes and project risk paths override diff size. Use full analysis for the affected step. Keep the project's VCS, history checks, tests and regression coverage.
+Skip Lite and this router for clear single high-risk implementations (`tdd`) or complex diagnosis (`diagnosing-bugs`). For mixed or uncertain tasks, route each distinct need below. Reassess changed scope, risk or evidence. Payment, auth, security, persistence, concurrency, idempotency, complex state machines, shared contracts, schema changes and project risk paths override diff size.
 
 | Task | Next step |
 |---|---|
 | Direct answer or mechanical edit | Work directly |
 | Clear domain task | Dedicated skill |
+| Collaborative planning, active Plan mode or execution handoff | [Plan workflow](references/planning.md) |
 | Open-ended design | `polite-xqc` |
 | Small scope gap | `spec-lite` |
 | Design interview | `grilling` |
 | Draft a specification | `to-spec` |
 | Break a plan into tickets | `to-tickets` |
+| Flaky failure, timing issue, competing causes, high-risk bug or first failed fix | `diagnosing-bugs` |
 | Low-risk reproducible bug with direct evidence | `diagnosing-bugs-lite` |
-| Flaky failure, competing causes, high-risk bug or first failed fix | `diagnosing-bugs` |
+| High-risk implementation | `tdd` |
 | Routine implementation | `tdd-lite` |
 | Local simplification or redundant comments | `simplify-lite` |
 | Implement an existing spec or tickets | `implement` |
-| High-risk implementation | `tdd` |
 | Code review | `code-review-lite` |
 | Current behavior | `how` |
 | Historical rationale | `why` |
@@ -35,34 +32,22 @@ Payment, auth, security, persistence, concurrency, idempotency, complex state ma
 | Affected callers and contracts | `blast-radius` |
 | Feishu document content, including wiki links | `lark-shared` + `lark-doc` |
 
-For every review, use `code-review-lite` to pin the scope and apply its escalation checks first. Carry that scope into full `code-review`, even if the upstream defaults differ.
+For every review start with `code-review-lite` before inspecting changes. Preserve scope through escalation. For history plus impact read `why` and `blast-radius` together, reuse evidence and distinguish intent from inference.
 
-Use Flow Kit's bundled `how`, `why`, `architect`, `blast-radius` and `unslop` directly. For history plus impact, read `why` and `blast-radius` together and reuse evidence. Separate documented intent from inference and trace downstream effects.
+Honor active plans and approval pauses. Discussing Plan does not activate it. Comparisons and plan-and-execute requests follow ordinary routes. Investigate facts first. Use one round of `spec-lite` for small gaps. Recommend collaborative planning if interdependent user decisions remain. Risk alone never requires approval.
 
-For short technical answers, use existing writing rules. Reserve `unslop` for editing, formal prose or explicit requests. Load a [principle](references/principles.md) only for a specific design decision or a named `principle-*` request. For pstack teaching, recall, plain language, technical writing, TypeScript, arena, benchmarks or reusable verification, use the matching section of [pstack methods](references/pstack.md) within the current step. Keep existing Lite and Matt routes for implementation, diagnosis and review.
+Batch in one call all known skills and references. Reuse completed work. Prefer installed Matt skills, then `../../.vendor/_flat/<skill>/SKILL.md` or `~/.flow-kit/vendor/flat/<skill>/SKILL.md`. Disclose missing optional skills and perform their checks directly.
+- Read `~/.flow-kit/vendor/pstack/<skill>/SKILL.md` directly for `how` (behavior), `why` (history), `architect` (ownership), `blast-radius` (impact) and `unslop` (editing). Skip local wrappers unless unavailable. Honor an explicit source. Choose one provider per skill. Use Matt for `tdd`, complex diagnosis and full reviews. For `teach`, use pstack to explain existing work and Matt for ongoing lessons. Keep host rules and model. Delegation requires explicit authorization.
+- Use local writing rules for technical answers. Reserve `unslop` for editing, formal prose or explicit requests. Load a [principle](references/principles.md) for a specific decision or named request. Consult [pstack methods](references/pstack.md) only as needed.
+- For Feishu read `lark-shared` and the relevant skill. Use `lark-doc` for wiki content and `lark-wiki` for navigation. Respect identity and write safeguards.
+- Preserve VCS, history checks and tests. Verify each unit. Check real consumers before retiring paths. After repeated failures test shared assumptions. Clean concrete redundancy before review and retest.
 
-For a multi-step change, define one observable check per unit. Reuse checks already run. Before retiring an old path, verify the new path with real consumers and check for remaining dependencies. If repeated fixes fail the same check, test their shared premise before another change.
+## Context and handoff
 
-After verified changes, check for local cleanup before review. Load `simplify-lite` only for concrete redundancy or requested simplification. Keep broader refactors separate.
+Follow local rules first. Filter outputs. At phase boundaries and before large reads compare remaining context with the next step including verification. Summarize first. Never invent token counts or infer capacity from cumulative usage. File or turn counts and skill changes alone never trigger handoff.
 
-For other Feishu work, read `lark-shared` and the relevant skill once. Use `lark-wiki` for navigation, `lark-im` for messages, `lark-sheets` for spreadsheets and `lark-base` for multidimensional tables. Filter first, expand until evidence is sufficient. Follow identity and write safeguards.
+Keep the main model and effort. Respect host orchestration. Never delegate to switch models. Use [routing-matrix.md](references/routing-matrix.md) for authorized model selection, model questions or handoff details. Recommend handoff for insufficient space, <= 30% remaining with major work ahead, consecutive large phases without a reading, repeatedly misleading context or a necessary model change.
 
-## Combine only for distinct needs
+Update one summary for long writable tasks. Read-only tasks never write handoff files. Pause safely before new work. Give the card once in the final reply and end the turn. Resume in this chat only when the user explicitly asks to continue.
 
-Use one call for known required skills and references. Defer conditional reads until needed. Resolve missing facts first. Add a workflow only for a distinct deliverable or unresolved risk.
-
-Use active skills and respect exclusions. For missing Matt skills check `../../.vendor/_flat/<skill>/SKILL.md` or `~/.flow-kit/vendor/flat/<skill>/SKILL.md`. If an optional skill is absent, perform its checks directly and disclose the gap.
-
-## Context, model and handoff
-
-Filter long outputs locally. Reuse unchanged skill instructions and evidence. At a phase boundary, compare remaining context with the next step, including verification. Use client readings when available. Never invent a token count or infer free space from cumulative usage. Summarize stale material first. Preserve tests and acceptance checks.
-
-Keep the main model and effort unless the user requests a change. Respect native orchestration. File counts, turn counts and skill changes alone never trigger a handoff.
-
-Match the hardest unresolved decision to light (mechanical), balanced (routine engineering) or deep (high risk or contradictory evidence). Use [routing-matrix.md](references/routing-matrix.md) only to select a model for an already justified, authorized fresh agent, answer a model question or suggest a handoff. Never delegate just to switch models.
-
-Follow local handoff rules first. By default, recommend a handoff if the next step still cannot fit, the client shows <= 30% remaining with major work ahead, no reading is visible after a large investigation and the next phase still requires large investigation, implementation or verification, stale context repeatedly misleads, or another model is materially needed. Otherwise keep working.
-
-For long writable tasks, update one handoff summary at key conclusions, permission changes or subphase boundaries; read-only tasks never write handoff files to disk and keep summaries in chat. When a handoff is needed, pause at the next safe boundary before starting more work. Give the handoff card once in the final reply and end the turn. Resume in this chat only when the user explicitly asks to continue.
-
-When resuming after a handoff or automatic compaction, re-verify the latest user instructions, authorization boundaries, repo/branch/worktree state and in-flight work against live state. Do not repeat writes or expand authorization from a summary.
+On resumption or compaction verify instructions, permissions, repository, branch, changes, prior writes and running tasks. Never repeat writes or expand permissions from a summary.

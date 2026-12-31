@@ -22,5 +22,6 @@ Break out of local-patch anchoring before converging. Accept messy, high-density
 
 4. **Hard stop before code — emit Direction Brief**
    - **Output zero implementation code.**
-   - Format the chosen direction using [brief-template.md](./references/brief-template.md). For analysis only, return it in chat. Save it to `.scratch/brief-<slug>.md` or the project's doc path only when authorized.
+   - Within an active plan, return the options, tradeoffs, recommendation and risks with mitigations to that plan. Stop here. Let the planner record the user's decision.
+   - For a standalone comparison use [brief-template.md](./references/brief-template.md). For analysis only, return it in chat. Save it to `.scratch/brief-<slug>.md` or the project's doc path only when authorized.
    - State the next skill from the brief. Keep this chat unless a handoff is warranted via `flow-router`.

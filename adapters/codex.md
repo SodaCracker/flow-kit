@@ -1,10 +1,11 @@
-# Flow Kit Harness Shim — Codex / ChatGPT
+# Flow Kit for Codex / ChatGPT
 
-| Upstream / Workflow Primitive | Codex / ChatGPT Equivalent |
+| Upstream instruction | Codex / ChatGPT action |
 |---|---|
-| `Call the Skill tool with "<x>"` / `/<x>` | Invoke `$<x>` or read `~/.codex/skills/<x>/SKILL.md` / plugin skill path; for unlisted Tier-2 upstream skills, read `~/.flow-kit/vendor/flat/<x>/SKILL.md`. |
-| `AskUserQuestion` | Ask concise numbered questions (1 decision per turn, recommended option first). |
-| `/clear` | Persist brief/spec/handoff to disk and emit Checkpoint Card instructing user to start `/new` (New Thread). |
-| `/compact` | Use `$handoff` to write a portable summary to `%TEMP%` (`/tmp`) before starting `/new`. |
+| `Call the Skill tool with "<x>"` / `/<x>` | Use `$<x>` or read the plugin file or `~/.codex/skills/<x>/SKILL.md`. For unlisted Matt skills, read `~/.flow-kit/vendor/flat/<x>/SKILL.md`. |
+| pstack method | Read `~/.flow-kit/vendor/pstack/<x>/SKILL.md` directly. Use the local entry if missing. Respect host permissions and the user's choice of source. Default to Matt for high-risk TDD and full reviews. |
+| `AskUserQuestion` | Ask one numbered question per decision. Put the recommended option first. |
+| `/clear` | Save an authorized handoff. For read-only tasks, keep it in chat. Use the Checkpoint Card to explain how to start a new thread with `/new`. |
+| `/compact` | When authorized, use `$handoff` to save a summary to `%TEMP%` or `/tmp` before starting `/new`. |
 | Authorized delegation | Use supported overrides only for a fresh agent. Otherwise inherit. |
 | Model selection | Keep the session stable. See [client tiers and handoff](../skills/flow-router/references/routing-matrix.md). |
