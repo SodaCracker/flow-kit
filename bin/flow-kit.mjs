@@ -671,15 +671,41 @@ function timestampSlug() {
   return new Date().toISOString().replace(/[:.]/g, "-");
 }
 
-export function copyDirFiltered(srcDir, destDir, excludeNames = new Set([".git", ".vendor", "node_modules", "test", ".scratch", "tmp"])) {
+const COPY_EXCLUDES = new Set([".git", ".vendor", "node_modules", "test", ".scratch", "tmp"]);
+
+function copyEntries(dir, excludeNames) {
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter(entry => !excludeNames.has(entry.name) && (entry.isDirectory() || entry.isFile()));
+}
+
+function matchesCopy(src, dest, root) {
+  const names = new Set(fs.readdirSync(dest));
+  if (root) names.delete(MANAGED_MARKER);
+  // v0.1.3 also copied an existing vendor cache into the Antigravity plugin.
+  let excludes = COPY_EXCLUDES;
+  if (root === "plugin" && names.has(".vendor") && readManagedMarker(dest)?.version === "0.1.3") {
+    excludes = new Set(COPY_EXCLUDES);
+    excludes.delete(".vendor");
+  }
+  const entries = copyEntries(src, excludes);
+  return names.size === entries.length && entries.every(entry => {
+    if (!names.has(entry.name)) return false;
+    const original = path.join(src, entry.name);
+    const copy = path.join(dest, entry.name);
+    const stat = fs.lstatSync(copy);
+    if (entry.isDirectory()) return stat.isDirectory() && matchesCopy(original, copy);
+    return stat.isFile() && fs.readFileSync(original).equals(fs.readFileSync(copy));
+  });
+}
+
+export function copyDirFiltered(srcDir, destDir, excludeNames = COPY_EXCLUDES) {
   fs.mkdirSync(destDir, { recursive: true });
-  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    if (excludeNames.has(entry.name)) continue;
+  for (const entry of copyEntries(srcDir, excludeNames)) {
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
     if (entry.isDirectory()) {
       copyDirFiltered(srcPath, destPath, excludeNames);
-    } else if (entry.isFile()) {
+    } else {
       fs.copyFileSync(srcPath, destPath);
     }
   }
@@ -774,11 +800,75 @@ export function archiveCollision(srcPath, backupDir, meta = {}) {
   return { archived: true, srcPath, backupPath: destPath, manifestPath };
 }
 
+function installationEntry(repo, source, dest, skill) {
+  const stat = safeLstat(dest);
+  let mode = null;
+  if (stat?.isSymbolicLink()) {
+    if (normalizePathForCompare(safeRealpath(dest)) === normalizePathForCompare(source)) mode = "link";
+  } else if (stat?.isDirectory() && safeLstat(path.join(dest, MANAGED_MARKER))?.isFile()) {
+    const marker = readManagedMarker(dest);
+    if (marker?.managedBy === "flow-kit" && normalizePathForCompare(marker.sourceRepo) === normalizePathForCompare(repo)) {
+      mode = "copy";
+    }
+  }
+  return { source, dest, skill, stat, mode };
+}
+
+function checkSources(skills, present) {
+  const required = ["package.json", "plugin.json", "rules/AGENTS.md", "bin/flow-kit.mjs"];
+  for (const file of [...required, ...skills.map(name => "skills/" + name + "/SKILL.md")]) {
+    if (!present(file)) throw new Error("Missing or empty installation source: " + file);
+  }
+}
+
+function checkInstallPaths(env, agents, noVendor) {
+  const dirs = [env.backupRoot];
+  for (const id of agents) {
+    const client = env.clients[id];
+    dirs.push(client.skillsDir);
+    if (client.pluginTarget) dirs.push(client.pluginsDir);
+  }
+  if (!noVendor) {
+    dirs.push(path.dirname(env.homeVendorDir));
+    for (const source of Object.values(env.vendors)) {
+      for (const dir of [path.dirname(source.dir), source.dir]) {
+        if (safeLstat(dir)?.isSymbolicLink()) throw new Error("Unexpected vendor link: " + dir);
+      }
+    }
+  }
+  for (const target of dirs) {
+    for (let dir = target; dir !== env.homeDir && dir !== path.dirname(dir); dir = path.dirname(dir)) {
+      const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+      if (stat && !stat.isDirectory()) throw new Error("Unexpected link or file: " + dir);
+    }
+  }
+}
+
 export function runInstall(env, opts = {}) {
   const dryRun = Boolean(opts.dryRun);
-  const mode = opts.mode || "link";
-  const antigravityMode = opts.antigravityMode === "auto" || !opts.antigravityMode ? mode : opts.antigravityMode;
+  const skills = opts.skills || FLOW_KIT_SKILLS;
   const targetAgents = resolveTargetAgents(env, opts.agents || "auto");
+  if (opts.upgrade || opts.force) checkInstallPaths(env, targetAgents, opts.noVendor);
+  if (opts.upgrade ? !dryRun : opts.force) {
+    checkSources(skills, file => {
+      const stat = safeLstat(path.join(env.repoDir, file));
+      return stat?.isFile() && stat.size > 0;
+    });
+  }
+  if (opts.archiveLooseUpstream && opts.purgeLooseUpstream) {
+    throw new Error("Cannot pass both --archive-loose-upstream and --purge-loose-upstream");
+  }
+  const vendorOptions = { ...opts, update: opts.updateVendor };
+  let vendors = null;
+  // Upgrade already runs the full preview before checkout. Standalone force needs the same checks.
+  if (!opts.noVendor && (dryRun || (opts.force && !opts.upgrade))) {
+    vendors = ensureVendors(env, { ...vendorOptions, dryRun: true });
+    for (const [id, vendor] of Object.entries(vendors)) {
+      if (vendor.warning && (opts.upgrade || (opts.force && vendor.status !== "SKIPPED_OFFLINE"))) {
+        throw new Error(id + ": " + vendor.warning);
+      }
+    }
+  }
   const batchId = timestampSlug();
   const batchDir = path.join(env.backupRoot, batchId);
   const pkg = readJsonSafe(path.join(env.repoDir, "package.json")) || { version: "0.1.0" };
@@ -789,125 +879,55 @@ export function runInstall(env, opts = {}) {
   for (const clientId of targetAgents) {
     const client = env.clients[clientId];
 
-    if (clientId === "antigravity") {
-      // 1. Archive/clean any colliding loose skills in ~/.gemini/config/skills/
-      for (const sk of FLOW_KIT_SKILLS) {
-        const loosePath = path.join(client.skillsDir, sk);
-        const st = safeLstat(loosePath);
-        if (!st) continue;
-        if (dryRun) {
-          actions.push({ client: clientId, action: "ARCHIVE_COLLISION", path: loosePath });
-        } else {
-          const res = archiveCollision(loosePath, path.join(batchDir, clientId), {
-            batchDir,
-            client: clientId,
-            kind: "skill",
-            name: sk,
-          });
-          actions.push({ client: clientId, action: "ARCHIVE_COLLISION", ...res });
-        }
+    const plugin = client.pluginTarget;
+    const entries = plugin
+      ? [installationEntry(env.repoDir, env.repoDir, plugin)]
+      : skills.map(skill => installationEntry(env.repoDir, path.join(env.repoDir, "skills", skill),
+          path.join(client.skillsDir, skill), skill));
+    const modes = new Set(entries.map(entry => entry.mode).filter(Boolean));
+    if (opts.upgrade && !modes.size) continue;
+    const requested = plugin && opts.antigravityMode && opts.antigravityMode !== "auto" ? opts.antigravityMode : opts.mode;
+    const inherit = !requested && (opts.force || opts.upgrade);
+    const fallback = requested || (inherit && [...modes][0]) || "link";
+    if (inherit && modes.size > 1 && entries.some(entry => !entry.mode)) {
+      throw new Error("Mixed installation modes. Specify --mode link or copy for " + clientId);
+    }
+
+    function archive(dest, skill) {
+      if (opts.upgrade && !opts.force) throw new Error("Conflict at " + dest + ". Use --force to replace it.");
+      const result = dryRun ? { path: dest } : archiveCollision(dest, path.join(batchDir, clientId), {
+        batchDir, client: clientId, kind: skill ? "skill" : "plugin", name: skill || "flow-kit",
+      });
+      actions.push({ client: clientId, action: "ARCHIVE_COLLISION", ...(skill && { skill }), ...result });
+    }
+
+    if (plugin) {
+      for (const skill of skills) {
+        const loose = path.join(client.skillsDir, skill);
+        if (safeLstat(loose)) archive(loose, skill);
       }
+    }
 
-      // 2. Install plugin directory into ~/.gemini/config/plugins/flow-kit
-      const destPlugin = client.pluginTarget;
-      const st = safeLstat(destPlugin);
-      let needInstall = true;
-      if (st) {
-        const broken = st.isSymbolicLink() && !fs.existsSync(destPlugin);
-        const real = !broken ? safeRealpath(destPlugin) : null;
-        const managed = !broken ? readManagedMarker(destPlugin) : null;
-        const isOurLink =
-          st.isSymbolicLink() &&
-          real &&
-          normalizePathForCompare(real) === normalizePathForCompare(env.repoDir);
-        const isOurCopy =
-          !st.isSymbolicLink() &&
-          managed?.managedBy === "flow-kit" &&
-          normalizePathForCompare(managed.sourceRepo) === normalizePathForCompare(env.repoDir);
-
-        if (isOurLink && antigravityMode === "link") {
-          needInstall = false;
-          actions.push({ client: clientId, action: "ALREADY_CURRENT", path: destPlugin, mode: "link" });
-        } else if (broken || isOurLink || isOurCopy) {
-          if (!dryRun) removeLinkOrManagedDir(destPlugin);
-        } else {
-          if (!dryRun) {
-            archiveCollision(destPlugin, path.join(batchDir, clientId), {
-              batchDir,
-              client: clientId,
-              kind: "plugin",
-              name: "flow-kit",
-            });
-          } else {
-            actions.push({ client: clientId, action: "ARCHIVE_COLLISION", path: destPlugin });
-          }
-        }
+    for (const entry of entries) {
+      const { source, dest, skill, stat } = entry;
+      if (opts.upgrade && dryRun && !opts.force && entry.mode === "copy" && !matchesCopy(source, dest, plugin ? "plugin" : "skill")) {
+        throw new Error("Managed copy differs at " + dest + ". Save local edits before using --force.");
       }
-
-      if (needInstall) {
-        if (dryRun) {
-          actions.push({ client: clientId, action: "INSTALL_PLUGIN", path: destPlugin, mode: antigravityMode });
-        } else {
-          const usedMode = createDirLinkOrCopy(env.repoDir, destPlugin, antigravityMode, {
-            repoDir: env.repoDir,
-            version: pkg.version,
-          });
-          actions.push({ client: clientId, action: "INSTALL_PLUGIN", path: destPlugin, mode: usedMode });
-        }
+      const mode = (inherit && entry.mode) || fallback;
+      const info = { client: clientId, ...(skill && { skill }), path: dest };
+      if (entry.mode === "link" && mode === "link" && !opts.force) {
+        actions.push({ ...info, action: "ALREADY_CURRENT", mode });
+        continue;
       }
-    } else {
-      // codex / claude-code: per-skill links in <client>/skills/<skill>
-      for (const sk of FLOW_KIT_SKILLS) {
-        const srcSkill = path.join(env.repoDir, "skills", sk);
-        const destSkill = path.join(client.skillsDir, sk);
-        const st = safeLstat(destSkill);
-        let needInstall = true;
-
-        if (st) {
-          const broken = st.isSymbolicLink() && !fs.existsSync(destSkill);
-          const real = !broken ? safeRealpath(destSkill) : null;
-          const managed = !broken ? readManagedMarker(destSkill) : null;
-          const isOurLink =
-            st.isSymbolicLink() &&
-            real &&
-            normalizePathForCompare(real) === normalizePathForCompare(srcSkill);
-          const isOurCopy =
-            !st.isSymbolicLink() &&
-            managed?.managedBy === "flow-kit" &&
-            normalizePathForCompare(managed.sourceRepo) === normalizePathForCompare(env.repoDir);
-
-          if (isOurLink && mode === "link") {
-            needInstall = false;
-            actions.push({ client: clientId, skill: sk, action: "ALREADY_CURRENT", path: destSkill });
-          } else if (broken || isOurLink || isOurCopy) {
-            if (!dryRun) removeLinkOrManagedDir(destSkill);
-          } else {
-            if (dryRun) {
-              actions.push({ client: clientId, skill: sk, action: "ARCHIVE_COLLISION", path: destSkill });
-            } else {
-              const res = archiveCollision(destSkill, path.join(batchDir, clientId), {
-                batchDir,
-                client: clientId,
-                kind: "skill",
-                name: sk,
-              });
-              actions.push({ client: clientId, skill: sk, action: "ARCHIVE_COLLISION", ...res });
-            }
-          }
-        }
-
-        if (needInstall) {
-          if (dryRun) {
-            actions.push({ client: clientId, skill: sk, action: "INSTALL_SKILL", path: destSkill, mode });
-          } else {
-            const usedMode = createDirLinkOrCopy(srcSkill, destSkill, mode, {
-              repoDir: env.repoDir,
-              version: pkg.version,
-            });
-            actions.push({ client: clientId, skill: sk, action: "INSTALL_SKILL", path: destSkill, mode: usedMode });
-          }
-        }
+      if (stat) {
+        if (entry.mode || (stat.isSymbolicLink() && !fs.existsSync(dest))) {
+          if (!dryRun) removeLinkOrManagedDir(dest);
+        } else archive(dest, skill);
       }
+      const usedMode = dryRun ? mode : createDirLinkOrCopy(source, dest, mode, {
+        repoDir: env.repoDir, version: pkg.version,
+      });
+      actions.push({ ...info, action: plugin ? "INSTALL_PLUGIN" : "INSTALL_SKILL", mode: usedMode });
     }
 
     const ruleAction = manageRules(client, { ...opts, rules, sync: opts.sync || Boolean(rules || opts.clean), batchDir });
@@ -923,11 +943,7 @@ export function runInstall(env, opts = {}) {
     }
   }
 
-  if (opts.archiveLooseUpstream && opts.purgeLooseUpstream) {
-    throw new Error("Cannot pass both --archive-loose-upstream and --purge-loose-upstream");
-  }
-
-  const vendors = opts.noVendor ? null : ensureVendors(env, { ...opts, update: opts.updateVendor });
+  if (!opts.noVendor && !dryRun) vendors = ensureVendors(env, vendorOptions);
 
   let cleanOldResult = null;
   if (opts.archiveLooseUpstream || opts.purgeLooseUpstream) {
@@ -951,25 +967,30 @@ export function runInstall(env, opts = {}) {
   };
 }
 
-function syncVendorLink(env, target, dest) {
-  const st = safeLstat(dest);
-  if (st) {
-    if (st.isSymbolicLink() && safeRealpath(dest) === safeRealpath(target)) return;
-    if (!st.isSymbolicLink() && readManagedMarker(dest)?.managedBy !== "flow-kit") {
-      throw new Error(`Unmanaged vendor path: ${dest}`);
-    }
-    removeLinkOrManagedDir(dest);
-  }
-  createDirLinkOrCopy(target, dest, "link", { repoDir: env.repoDir });
-}
-
 export function syncFlatVendorIndex(env, dryRun = false, source = env.vendors.matt) {
   const skills = vendorSkills(source);
+  const index = safeLstat(source.flat);
+  if (index && !index.isDirectory()) throw new Error("Unexpected index link or file: " + source.flat);
+  // Before a first download only the required names are known.
+  const links = skills.length
+    ? skills.map(skill => [skill.path, path.join(source.flat, skill.name)])
+    : source.required.map(name => [null, path.join(source.flat, name)]);
+  if (source.dir !== source.home) links.push([source.dir, source.home]);
+  links.push([source.flat, source.homeFlat]);
+  const changes = links.filter(([target, dest]) => {
+    const st = safeLstat(dest);
+    if (!st) return true;
+    if (st.isSymbolicLink()) return !target || safeRealpath(dest) !== safeRealpath(target);
+    if (readManagedMarker(dest)?.managedBy !== "flow-kit") throw new Error("Unmanaged vendor path: " + dest);
+    return true;
+  });
   if (skills.length && !dryRun) {
-    if (safeLstat(source.flat)?.isSymbolicLink()) throw new Error(`Unexpected index link: ${source.flat}`);
     fs.mkdirSync(source.flat, { recursive: true });
+    for (const [target, dest] of changes) {
+      removeLinkOrManagedDir(dest);
+      createDirLinkOrCopy(target, dest, "link", { repoDir: env.repoDir });
+    }
     const active = new Set(skills.map(skill => skill.name));
-    for (const skill of skills) syncVendorLink(env, skill.path, path.join(source.flat, skill.name));
     for (const name of fs.readdirSync(source.flat)) {
       if (name.startsWith(".") || active.has(name)) continue;
       const entry = path.join(source.flat, name);
@@ -977,8 +998,6 @@ export function syncFlatVendorIndex(env, dryRun = false, source = env.vendors.ma
         removeLinkOrManagedDir(entry);
       }
     }
-    if (source.dir !== source.home) syncVendorLink(env, source.dir, source.home);
-    syncVendorLink(env, source.flat, source.homeFlat);
   }
   return { flatSkillsCount: skills.length };
 }
@@ -1013,14 +1032,15 @@ export function ensureUpstreamVendor(env, opts = {}, id = "matt") {
   if (!skillsCount && opts.offline && !opts.ref) {
     return { ...result, status: "SKIPPED_OFFLINE", warning: `Missing offline vendor: ${id}` };
   }
-  if (opts.dryRun && (!skillsCount || change)) {
-    return { ...result, status: skillsCount ? "DRY_RUN_UPDATE" : "DRY_RUN_CLONE", ref: opts.ref || "HEAD" };
-  }
-
   const local = (...args) => git(["-C", vendorDir, ...args], opts.offline);
   const previous = revision(vendorDir);
   let switched = false;
   try {
+    if (opts.dryRun && (!skillsCount || change)) {
+      if (!skillsCount && safeLstat(vendorDir)) throw new Error("Missing or invalid vendor: " + vendorDir);
+      syncFlatVendorIndex(env, true, source);
+      return { ...result, status: skillsCount ? "DRY_RUN_UPDATE" : "DRY_RUN_CLONE", ref: opts.ref || "HEAD" };
+    }
     let status = opts.offline ? "READY_OFFLINE" : "ALREADY_PRESENT";
     if (!skillsCount) {
       if (opts.ref || safeLstat(vendorDir)) throw new Error(`Missing or invalid vendor: ${vendorDir}`);
@@ -1058,7 +1078,7 @@ export function ensureUpstreamVendor(env, opts = {}, id = "matt") {
 function git(args, offline = false) {
   const res = spawnSync("git", args, {
     encoding: "utf8", timeout: 60000,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...(offline && { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" }) },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...(offline && { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" }) },
   });
   if (res.error || res.status !== 0) throw new Error((res.stderr || res.error?.message || "Git failed").trim());
   return res.stdout.trim();
@@ -1146,6 +1166,81 @@ export function runCleanOld(env, opts = {}) {
     backupDir: mode === "archive" && fs.existsSync(batchDir) ? batchDir : null,
     actions,
   };
+}
+
+function releaseTags(output) {
+  const tags = new Map();
+  for (const [, object, tag] of output.matchAll(/^([a-f0-9]+)\s+refs\/tags\/(v\d+\.\d+\.\d+)$/gm)) {
+    tags.set(tag, object);
+  }
+  return tags;
+}
+
+export function runUpgrade(env, opts = {}) {
+  const repo = env.repoDir;
+  if (process.env.GIT_DIR || process.env.GIT_WORK_TREE || process.env.GIT_INDEX_FILE) {
+    throw new Error("Run upgrade outside a redirected Git environment");
+  }
+  const local = (...args) => git(["-C", repo, ...args], true);
+  if (!safeLstat(repo)?.isDirectory() || !safeLstat(path.join(repo, ".git"))?.isDirectory()) {
+    throw new Error("Expected a standalone Flow Kit checkout: " + repo);
+  }
+  if (local("status", "--porcelain", "-uall")) throw new Error("Expected a clean checkout: " + repo);
+  if (/^S /m.test(local("ls-files", "-t", "--", "skills", "bin", "rules", "plugin.json"))) {
+    throw new Error("Missing installation source in sparse Flow Kit checkout: " + repo);
+  }
+  const current = JSON.parse(local("show", "HEAD:package.json"));
+  if (current.name !== "flow-kit") throw new Error("Expected a Flow Kit installation");
+  const before = { revision: local("rev-parse", "HEAD"), branch: local("branch", "--show-current") };
+  const cached = releaseTags(local("for-each-ref", "--format=%(objectname) %(refname)", "refs/tags"));
+  const tags = opts.offline ? cached : releaseTags(git(["-C", repo, "ls-remote", "--tags", "--refs", "origin"]));
+  const compare = (a, b) => a.localeCompare(b, "en", { numeric: true });
+  const tag = opts.to || [...tags.keys()].sort(compare).at(-1);
+  if (!tags.has(tag)) throw new Error("Expected an available stable release tag");
+  if (compare(tag, "v" + current.version) < 0) throw new Error("Refusing to downgrade to " + tag);
+
+  const ref = "refs/tags/" + tag;
+  let temp;
+  try {
+    if (!cached.has(tag) && opts.dryRun) {
+      temp = fs.mkdtempSync(path.join(os.tmpdir(), "flow-kit-"));
+      git(["-C", repo, "clone", "--no-local", "--no-checkout", "--depth", "1", "--branch", tag,
+        "--", local("remote", "get-url", "origin"), temp]);
+    } else if (!cached.has(tag)) {
+      git(["-C", repo, "fetch", "--no-tags", "--no-write-fetch-head", "origin", ref + ":" + ref]);
+    }
+    const read = temp ? (...args) => git(["-C", temp, ...args], true) : local;
+    if (read("rev-parse", "--verify", ref) !== tags.get(tag)) throw new Error("Release tag mismatch: " + tag);
+    const revision = read("rev-parse", "--verify", ref + "^{commit}");
+    const pkg = JSON.parse(read("show", revision + ":package.json"));
+    const changed = revision !== before.revision;
+    if (pkg.name !== current.name || "v" + pkg.version !== tag || (changed && current.version === pkg.version)) {
+      throw new Error("Unexpected Flow Kit release: " + tag);
+    }
+    const source = { tag, before, after: changed ? { revision, branch: "" } : before };
+    if (!changed && !opts.force) return { source, dryRun: !!opts.dryRun, status: "CURRENT", actions: [] };
+    const files = new Set(read("ls-tree", "-rl", revision).split("\n")
+      .filter(line => /^100\d+ blob [a-f0-9]+\s+[1-9]\d*\t/.test(line))
+      .map(line => line.split("\t")[1]));
+    checkSources(FLOW_KIT_SKILLS, file => files.has(file));
+    const skills = [...files].map(file => /^skills\/([a-z0-9-]+)\/SKILL\.md$/.exec(file)?.[1]).filter(Boolean);
+    const options = { ...opts, skills, upgrade: true, update: true };
+    const preview = runInstall(env, { ...options, dryRun: true });
+    if (opts.force && !preview.actions.length) {
+      throw new Error("No managed clients found. Use install --force --agents <client> to rebuild missing entries.");
+    }
+    if (opts.dryRun) return { ...preview, source, status: "PREVIEW" };
+    if (changed) {
+      if (local("rev-parse", ref + "^{commit}") !== revision || local("rev-parse", "HEAD") !== before.revision ||
+          local("status", "--porcelain", "-uall")) throw new Error("Checkout or tag changed during upgrade");
+      local("checkout", "--detach", "--no-overwrite-ignore", revision);
+    }
+    const result = runInstall(env, options);
+    const partial = Object.values(result.vendors || {}).some(v => v.warning);
+    return { ...result, source, status: partial ? "PARTIAL" : changed ? "UPGRADED" : "REINSTALLED" };
+  } finally {
+    if (temp) fs.rmSync(temp, { recursive: true, force: true });
+  }
 }
 
 export function runUpdate(env, opts = {}) {
@@ -1380,10 +1475,11 @@ function parseCliArgs(argv) {
     return { command: "help", opts: {} };
   }
   let command = args.shift();
+  const upgradeFlags = ["--repo", "--to", "--mode", "--force", "--no-vendor", "--offline", "--dry-run", "--json"];
   if (command === "rules") command += " " + args.shift();
   const opts = {
     agents: "auto",
-    mode: "link",
+    mode: null,
     antigravityMode: "auto",
     dryRun: false,
     json: false,
@@ -1408,16 +1504,26 @@ function parseCliArgs(argv) {
 
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
+    if (command === "upgrade" && !upgradeFlags.includes(a)) throw new Error("Invalid upgrade option: " + a);
     switch (a) {
+      case "--repo":
+      case "--to":
+        if (command !== "upgrade" || !args[i + 1] || args[i + 1].startsWith("-")) {
+          throw new Error(`Use upgrade ${a} <value>`);
+        }
+        opts[a.slice(2)] = args[++i];
+        break;
       case "--agents":
         opts.agents = args[++i];
         if (!opts.agents?.split(",").every(id => id.trim())) throw new Error("Expected --agents auto or a client list");
         break;
       case "--mode":
         opts.mode = args[++i];
+        if (!["link", "copy"].includes(opts.mode)) throw new Error("Expected --mode link or copy");
         break;
       case "--antigravity-mode":
         opts.antigravityMode = args[++i];
+        if (!["auto", "link", "copy"].includes(opts.antigravityMode)) throw new Error("Expected --antigravity-mode auto, link or copy");
         break;
       case "--dry-run":
         opts.dryRun = true;
@@ -1508,10 +1614,11 @@ function printHelp() {
   console.log(`flow-kit — Modular AI Engineering Workflow Installer & Dirty-Workspace Doctor
 
 Usage:
+  flow-kit upgrade [--repo <checkout>] [--to vX.Y.Z] [--force] [--mode link|copy] [--offline] [--no-vendor] [--dry-run] [--json]
   flow-kit doctor [--workspace <dir>] [--agents auto|antigravity,codex,claude-code] [--json]
   flow-kit rules check [--agents auto|...] [--json]
   flow-kit rules sync [--agents auto|...] [--rules lite|full|keep] [--clean] [--dry-run] [--json]
-  flow-kit install [--agents auto|...] [--mode link|copy] [--offline] [--no-vendor] [--archive-loose-upstream|--purge-loose-upstream] [--purge-backups] [--rules lite|full|keep] [--clean] [--dry-run]
+  flow-kit install [--agents auto|...] [--mode link|copy] [--force] [--offline] [--no-vendor] [--archive-loose-upstream|--purge-loose-upstream] [--purge-backups] [--rules lite|full|keep] [--clean] [--dry-run]
   flow-kit update [--upstream matt|pstack [--ref <40-hex-sha>]] [--agents auto|...] [--offline] [--no-vendor] [--rules lite|full|keep] [--clean] [--dry-run]
   flow-kit clean-old [--archive|--purge] [--purge-backups] [--agents auto|...] [--force] [--dry-run]
   flow-kit uninstall [--agents auto|...] [--restore-backups] [--backup-id <id>] [--dry-run]
@@ -1581,9 +1688,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
       printHelp();
       process.exit(0);
     }
-    const env = resolveEnvironment({ workspaceDir: opts.workspaceDir });
+    const env = resolveEnvironment({ workspaceDir: opts.workspaceDir, repoDir: opts.repo });
     let result;
     switch (command) {
+      case "upgrade":
+        result = runUpgrade(env, opts);
+        console.log(JSON.stringify(result, null, 2));
+        if (result.status === "PARTIAL") {
+          console.error("PARTIAL: Check vendor warnings, then retry upgrade --force.");
+          process.exitCode = 1;
+        }
+        break;
       case "rules check":
       case "rules sync": {
         const batchDir = path.join(env.backupRoot, timestampSlug());

@@ -20,11 +20,69 @@ node bin/flow-kit.mjs install --dry-run
 node bin/flow-kit.mjs install
 ```
 
-要固定 Flow Kit 版本，在克隆时指定标签，例如 `git clone --branch v0.2.0 https://github.com/SodaCracker/flow-kit.git flow-kit`。标签只固定 Flow Kit。两个上游仍可独立更新。
+要固定 Flow Kit 版本，在 `git clone` 中加 `--branch <已发布的标签>`。两个上游仍可独立更新。离线安装见[双上游安装与维护](#双上游安装与维护)。
 
-离线安装前，先按[双上游安装与维护](#双上游安装与维护)准备源码。运行 `node bin/flow-kit.mjs install --offline --dry-run` 预览，确认后去掉 `--dry-run`。安装器会根据本机路径重建索引。
+### 自动升级与强制重装
 
-安装时，Flow Kit 将冲突的技能和插件归档到 `~/.flow-kit/backups/`。卸载时加 `--restore-backups` 可以恢复归档。
+按目的选择一条命令。先加 `--dry-run` 预览，核对后再去掉该参数。
+
+| 目的 | 命令 | 作用范围 |
+|---|---|---|
+| 切换到稳定版 | `upgrade` | 切换 Flow Kit 版本，刷新从该仓库安装的客户端 |
+| 切换版本并重建入口，或在同一版本重试 | `upgrade --force` | 同样会选版，只重装仍能识别的客户端 |
+| 用当前目录的代码重装指定客户端 | `install --force --agents codex` | 不切换版本，即使入口全部丢失也能安装 |
+| 只更新一个上游 | `update --upstream matt` 或 `update --upstream pstack` | 不切换 Flow Kit 版本，不改客户端和个人规则 |
+
+#### 从 v0.1.3 或 v0.2.0 首次升级
+
+旧版没有 `upgrade`。保留原仓库和客户端链接。在原仓库的上级目录单独克隆新版 CLI。以下示例假设原目录名为 `flow-kit`，请在 `v0.2.1` 发布后使用。
+
+```bash
+git -C ./flow-kit status --short
+git -C ./flow-kit remote get-url origin
+git clone --branch v0.2.1 https://github.com/SodaCracker/flow-kit.git flow-kit-cli
+node flow-kit-cli/bin/flow-kit.mjs upgrade --repo ./flow-kit --to v0.2.1 --dry-run
+```
+
+确认原工作树干净，原仓库的 `origin` 可信且有目标标签。核对预览中的 `source.tag`、`source.after.revision`、`actions` 和 `vendors`。确认 `--repo` 指向原目录，再执行升级。之后继续使用原目录。
+
+```bash
+node flow-kit-cli/bin/flow-kit.mjs upgrade --repo ./flow-kit --to v0.2.1
+cd flow-kit
+node bin/flow-kit.mjs doctor
+```
+
+#### 日常升级
+
+在 Flow Kit 仓库中运行 `node bin/flow-kit.mjs upgrade --dry-run`。默认从 `origin` 选择最高的稳定版标签 `vX.Y.Z`。执行时会重新选版。要使用预览中的版本，给 `upgrade` 加 `--to <标签>`。
+
+在线升级会核对远端标签。本地标签一致时直接复用，指向不同对象时停止。缺少标签时，预览使用临时目录，正式升级只抓取目标标签。切换后 HEAD 指向目标提交，原分支保留。`--force` 不能跳过工作树检查，也不能降级。
+
+升级保留各入口原有的链接或复制模式。新增入口沿用所在客户端的模式。模式混用且无法推断时，可用 `--mode link` 或 `--mode copy` 统一此次升级涉及的入口。升级只同步校验通过的托管规则区块，保留个人文字和改过的区块。
+
+升级默认复用两个上游的已有版本，补齐缺源并重建索引。`--offline` 只使用原仓库已有的标签、Git 对象和本机缓存。`--no-vendor` 跳过两个上游。
+
+#### 强制重装与异常处理
+
+**先另存托管副本中的个人修改。** `--force` 会覆盖托管副本。安装器把同名非托管目录归档到 `~/.flow-kit/backups/`。冲突链接只移除链接。归档不包含被覆盖的托管副本。
+
+升级和强制安装会在替换入口前检查必需的源码文件、上游索引和用户目录中的上游入口。首次下载前只能检查已知的必需技能名。若发现冲突，请先核对路径和内容，`--force` 不会覆盖非托管的上游目录。
+
+例如，只重装 Codex 的复制版，保留个人规则和现用上游。需要链接版时把 `copy` 改为 `link`。
+
+```bash
+node bin/flow-kit.mjs install --force --agents codex --mode copy --rules keep --no-vendor --dry-run
+```
+
+确认预览后去掉 `--dry-run`。完成后运行 `node bin/flow-kit.mjs doctor --json`，核对客户端、两个上游的 `revision` 和 `flatIndexReady`。升级失败时可能已切换版本或改动部分入口，没有整套自动回退。
+
+| 现象 | 处理方法 |
+|---|---|
+| `Missing or empty installation source` 或 `sparse Flow Kit checkout` | 补齐原仓库的安装源码，再运行预览。此检查不要求展开 Cursor 上游的其他目录。 |
+| `Managed copy differs` | 比较副本和原仓库。v0.1.3 的 Antigravity 副本包含 `.vendor` 时，安装器会比对其中的文件。内容一致可直接升级。 |
+| `PARTIAL` 或上游有 `warning` | 检查对应的 `vendors` 项。解决网络、缓存或索引路径冲突后，用原目标标签加 `--force` 重试。 |
+| `No managed clients found` | `upgrade --force` 找不到该仓库管理的客户端。核对仓库路径。若入口全部丢失，在原仓库用 `install --force --agents <客户端>` 指定客户端和原模式。 |
+| `CURRENT`，但客户端仍缺入口 | 当前源码已是目标版本。部分入口缺失时用 `upgrade --force`，整个客户端缺失时用 `install --force`。 |
 
 ### 管理个人规则
 
@@ -83,7 +141,7 @@ node bin/flow-kit.mjs update --upstream pstack --ref 6806285baa693aa11896f68bdb1
 - `doctor` 按源报告路径、版本、技能数和索引状态。JSON 中的 `vendors` 按来源分组，旧字段 `vendor` 仍表示 Matt。
 - `update` 默认更新两源和客户端。指定 `--upstream` 只处理该来源，不改客户端或个人规则。更新前记录 `revision`。已有检出可用 `--ref` 加完整的 40 位提交号回退。加 `--offline` 仅使用本地已有对象。下次在线更新会跟随远端 HEAD。
 - `--offline` 复用本地源码并重建索引。首次离线部署可从已验证的机器复制上述源码目录，保留 Git 元数据才能切换版本。不要复制指向原机的索引链接。`--no-vendor` 跳过两个来源。缺源时可用本地入口做基本分析，需说明能力限制。
-- 一个来源失败时，检查其 `warning` 和 `doctor`。先处理本地改动或路径冲突再重试。卸载客户端保留缓存。旧版 Matt 路径和五个技能链接继续有效。旧版复制安装需重新安装以刷新入口。
+- 卸载客户端会保留缓存。上游更新失败时，检查对应来源的 `warning`。先处理本地改动或路径冲突再重试。
 - `sync-upstream` 仅用于旧版 Matt 散装安装。迁移前先用 `clean-old --archive --dry-run` 核对候选项。确认后去掉 `--dry-run`，归档至 `~/.flow-kit/backups/`。清理范围不会因新增 pstack 索引而扩大。
 
 ### 添加项目规则
@@ -180,8 +238,11 @@ Flow Kit 不安装规划工具。优先遵循用户指定的方式，复用当�
 ## 常用维护命令
 
 ```bash
-# 隔离测试，不创建提交
-node --test test/flow-kit.test.mjs
+# 隔离测试，含旧版升级和强制重装。需要本地有 v0.1.3 和 v0.2.0 标签及对应历史
+npm test
+
+# 只测试升级和强制重装
+node --test test/upgrade.test.mjs
 
 # 可选联网回归。仅在临时目录检出官方仓库，验证回退、离线恢复和本地改动保护
 FLOW_KIT_LIVE_VENDOR=1 node --test --test-name-pattern="clones official" test/flow-kit.test.mjs

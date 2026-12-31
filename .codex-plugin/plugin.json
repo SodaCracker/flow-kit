@@ -1,7 +1,7 @@
 {
   "name": "flow-kit",
   "displayName": "Flow Kit",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Flow Kit selects Lite, Matt Pocock or Cursor pstack skills for coding, debugging and review. It preserves project rules and permissions across handoffs.",
   "license": "MIT",
   "skills": "./skills/"

@@ -1,6 +1,6 @@
 {
   "name": "flow-kit",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Flow Kit selects Lite, Matt Pocock or Cursor pstack skills for coding, debugging and review. It preserves project rules and permissions across handoffs.",
   "type": "module",
   "license": "MIT",
@@ -11,7 +11,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/flow-kit.test.mjs",
+    "test": "node --test test/flow-kit.test.mjs test/upgrade.test.mjs",
     "test:live": "node test/navigation-live.mjs --live",
     "doctor": "node bin/flow-kit.mjs doctor",
     "install:dry": "node bin/flow-kit.mjs install --dry-run",
