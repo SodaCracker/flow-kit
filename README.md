@@ -35,30 +35,39 @@ node bin/flow-kit.mjs install
 
 #### 从 v0.1.3 或 v0.2.0 首次升级
 
-旧版没有 `upgrade`。保留原仓库和客户端链接。在原仓库的上级目录单独克隆新版 CLI。以下示例假设原目录名为 `flow-kit`，请在 `v0.2.1` 发布后使用。
+旧版没有 `upgrade`。保留原仓库和客户端链接。在原仓库的上级目录单独克隆新版 CLI。以下示例假设原目录名为 `flow-kit`。
 
 ```bash
 git -C ./flow-kit status --short
 git -C ./flow-kit remote get-url origin
-git clone --branch v0.2.1 https://github.com/SodaCracker/flow-kit.git flow-kit-cli
-node flow-kit-cli/bin/flow-kit.mjs upgrade --repo ./flow-kit --to v0.2.1 --dry-run
+git clone --branch v0.2.2 https://github.com/SodaCracker/flow-kit.git flow-kit-cli
+node flow-kit-cli/bin/flow-kit.mjs upgrade --repo ./flow-kit --to v0.2.2 --dry-run
 ```
 
 确认原工作树干净，原仓库的 `origin` 可信且有目标标签。核对预览中的 `source.tag`、`source.after.revision`、`actions` 和 `vendors`。确认 `--repo` 指向原目录，再执行升级。之后继续使用原目录。
 
 ```bash
-node flow-kit-cli/bin/flow-kit.mjs upgrade --repo ./flow-kit --to v0.2.1
+node flow-kit-cli/bin/flow-kit.mjs upgrade --repo ./flow-kit --to v0.2.2
 cd flow-kit
 node bin/flow-kit.mjs doctor
 ```
 
 #### 日常升级
 
-在 Flow Kit 仓库中运行 `node bin/flow-kit.mjs upgrade --dry-run`。默认从 `origin` 选择最高的稳定版标签 `vX.Y.Z`。执行时会重新选版。要使用预览中的版本，给 `upgrade` 加 `--to <标签>`。
+从 v0.2.1 标签或该标签之后的 `main` 升到 v0.2.2，可直接在原仓库中运行以下命令。即使旧版曾因同版本的提交不同而拒绝升级，也无需先切回 v0.2.1 或加 `--force`。
+
+```bash
+node bin/flow-kit.mjs upgrade --dry-run
+# 核对目标标签和安装路径后执行
+node bin/flow-kit.mjs upgrade
+node bin/flow-kit.mjs doctor
+```
+
+默认从 `origin` 选择最高的稳定版标签 `vX.Y.Z`。执行时会重新选版。要使用预览中的版本，给 `upgrade` 加 `--to <标签>`。
 
 在线升级会核对远端标签。本地标签一致时直接复用，指向不同对象时停止。缺少标签时，预览使用临时目录，正式升级会抓取目标标签。
 
-- 当前版本和标签版本相同，且当前提交已包含标签提交时，`upgrade` 返回 `CURRENT`。例如，发布后只更新了 CI 的 `main` 仍保留最新提交。`upgrade --force` 用当前源码重装，保留分支和 HEAD。
+- 从 v0.2.2 起，当前版本和标签版本相同，且当前提交已包含标签提交时，`upgrade` 返回 `CURRENT`。例如，发布后只更新了 CI 的 `main` 仍保留最新提交。`upgrade --force` 用当前源码重装，保留分支和 HEAD。
 - 目标版本更高时，只有目标提交包含当前提交才会切换。切换后 HEAD 指向目标提交，原分支保留。历史分叉、标签与版本不符或尝试降级时停止。`--force` 也不能跳过这些检查。
 - 浅克隆的本地历史不足时，在线模式会在临时目录补查历史。`--offline` 只用本地标签和历史。若无法确认提交关系，请联网重试或先补齐历史。
 
